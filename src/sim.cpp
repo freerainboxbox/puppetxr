@@ -3382,6 +3382,7 @@ b8 sim_parse_config (SIM_Config& config, const char* json)
     json_find_bool(window, "topmost", config.window_topmost, config.window_topmost);
     json_find_bool(window, "click_through", config.window_click_through, config.window_click_through);
     json_find_bool(window, "scale_to_fit", config.window_scale_to_fit, config.window_scale_to_fit);
+    json_find_bool(window, "present_every_frame", config.window_present_every_frame, config.window_present_every_frame);
     i32  display = OS_DISPLAY_DEFAULT;
     char display_name[16] = {};
     if (json_find_int(window, "display", display) && display >= OS_DISPLAY_DEFAULT)

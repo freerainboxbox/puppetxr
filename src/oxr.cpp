@@ -6168,7 +6168,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrCreateSession (XrInstance instance, 
             LOG_WARNING("The app's queue cannot present to the mirror window; compositing offscreen only");
         }
 #if !PUPPETXR_HEADLESS_ONLY
-        else
+        else if (!sim_get_config(runtime()->sim).window_click_through || runtime()->show_ui || runtime()->show_welcome)
         {
             const u64 ui_start = os_monotonic_ns();
             ui                 = ui_create({ .device = device, .window = runtime()->window, .target_format = r_window_swapchain_format(device, window_swapchain) });
@@ -6442,9 +6442,12 @@ static void pump_window_events (OXR_Runtime* rt, OXR_Session* sess)
             rt->window_closed = true;
             break;
         case OS_EventType::WindowResize:
-            sess->window_resized     = true;
-            rt->window_pixel_width   = event.width;
-            rt->window_pixel_height  = event.height;
+            if (event.width != rt->window_pixel_width || event.height != rt->window_pixel_height)
+            {
+                sess->window_resized    = true;
+                rt->window_pixel_width  = event.width;
+                rt->window_pixel_height = event.height;
+            }
             break;
         default:
             break;
@@ -6623,7 +6626,7 @@ static void present_frame (OXR_Runtime* rt, OXR_Session* sess)
     const u64 now    = os_monotonic_ns();
     const u64 period = rt->window_refresh_hz > 0.0f ? (u64)(1e9f / rt->window_refresh_hz) : 0;
     u64       due    = sess->window_present_due_ns;
-    if (!oxr_mirror_present_due(due, now, period))
+    if (!sim_get_config(rt->sim).window_present_every_frame && !oxr_mirror_present_due(due, now, period))
     {
         return;
     }

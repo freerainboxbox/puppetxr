@@ -64,6 +64,14 @@
             "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
         },
         {
+            "name": "mingw-release",
+            "displayName": "Windows Release cross build with mingw-w64 GCC",
+            "inherits": "base",
+            "toolchainFile": "${sourceDir}/cmake/mingw-w64.cmake",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "PUPPETXR_VALIDATION": "OFF", "PUPPETXR_HLSL_DEFINES": "R_HLSL_NO_ATAN2=1" },
+            "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+        },
+        {
             "name": "windows",
             "hidden": true,
             "inherits": "base",
@@ -156,6 +164,7 @@
         { "name": "dist", "configurePreset": "dist" },
         { "name": "gcc-headless", "configurePreset": "gcc-headless" },
         { "name": "mingw-debug", "configurePreset": "mingw-debug" },
+        { "name": "mingw-release", "configurePreset": "mingw-release" },
         { "name": "win-clang-debug", "configurePreset": "win-clang-debug" },
         { "name": "win-clang-release", "configurePreset": "win-clang-release" },
         { "name": "win-clang-asan", "configurePreset": "win-clang-asan" },
@@ -193,6 +202,7 @@
         { "name": "dist", "inherits": "base", "configurePreset": "dist" },
         { "name": "gcc-headless", "inherits": "base", "configurePreset": "gcc-headless" },
         { "name": "mingw-debug", "inherits": "base", "configurePreset": "mingw-debug" },
+        { "name": "mingw-release", "inherits": "base", "configurePreset": "mingw-release" },
         { "name": "win-clang-debug", "inherits": "base", "configurePreset": "win-clang-debug" },
         { "name": "win-clang-release", "inherits": "base", "configurePreset": "win-clang-release" },
         { "name": "win-clang-asan", "inherits": "base", "configurePreset": "win-clang-asan" },

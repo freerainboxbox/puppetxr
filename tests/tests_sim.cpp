@@ -315,6 +315,7 @@ TEST(Sim, window_display_and_overlay_options_parse_from_json)
     EXPECT_FALSE(config.window_topmost);
     EXPECT_FALSE(config.window_click_through);
     EXPECT_FALSE(config.window_scale_to_fit);
+    EXPECT_FALSE(config.window_present_every_frame);
     EXPECT_EQ(config.window_display, -1);
     EXPECT_FALSE(config.window_has_position);
 
@@ -327,6 +328,7 @@ TEST(Sim, window_display_and_overlay_options_parse_from_json)
             "topmost": true,
             "click_through": true,
             "scale_to_fit": true,
+            "present_every_frame": true,
             "display": 1,
             "x": -89,
             "y": -1080
@@ -339,6 +341,7 @@ TEST(Sim, window_display_and_overlay_options_parse_from_json)
     EXPECT_TRUE(config.window_topmost);
     EXPECT_TRUE(config.window_click_through);
     EXPECT_TRUE(config.window_scale_to_fit);
+    EXPECT_TRUE(config.window_present_every_frame);
     EXPECT_EQ(config.window_display, 1);
     EXPECT_TRUE(config.window_has_position);
     EXPECT_EQ(config.window_x, -89);

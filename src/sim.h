@@ -934,6 +934,7 @@ struct SIM_Config
     b8               window_topmost;
     b8               window_click_through;
     b8               window_scale_to_fit; // upscale the composite target to fill the mirror window
+    b8               window_present_every_frame; // skip display-rate drop gate in present_frame (for dedicated stereo displays)
     i32              window_display;      // 0-based monitor index; -1 lets the window system choose
     b8               window_has_position;
     i32              window_x;

@@ -9,9 +9,10 @@ config start with **Breaking:**.
 
 - Independent vertical field of view (`views.fov_vertical_degrees` in `docs/config.md`) for non-square displays such as 16:9 side-by-side XR glasses; 0 keeps the square default.
 - **Breaking:** recording format 8 stores `views.fov_vertical_degrees` in the header; format 1 to 7 recordings still read with square FOV.
-- Mirror window overlay options (`window.borderless`, `window.topmost`, `window.click_through`, `window.scale_to_fit`, `window.display`, `window.x`, `window.y`) for driving a dedicated side-by-side stereo display without stealing focus from the host application.
+- Mirror window overlay options (`window.borderless`, `window.topmost`, `window.click_through`, `window.scale_to_fit`, `window.present_every_frame`, `window.display` including `"widest"`, `window.x`, `window.y`) for driving a dedicated side-by-side stereo display without stealing focus or mouse input from the host application.
 - Low-latency UDP head-pose input (`pose_udp` in `docs/config.md`, `PUPPETXR_POSE_UDP*`): accepts OpenTrack 6-double packets and 32-byte `"PXRP"` quaternion packets directly in `xrWaitFrame` without enabling the control server's per-frame GPU snapshot readback.
-- `cmake/mingw-w64.cmake` detects both Debian `*-posix` and Homebrew `x86_64-w64-mingw32-*` toolchains and respects an existing `CMAKE_CROSSCOMPILING_EMULATOR`.
+- D3D12 uses 4 frame command slots and 3 mirror swapchain buffers so composite and mirror submissions overlap without per-frame CPU fence stalls.
+- `cmake/mingw-w64.cmake` detects both Debian `*-posix` and Homebrew `x86_64-w64-mingw32-*` toolchains and respects an existing `CMAKE_CROSSCOMPILING_EMULATOR`; added `mingw-release` preset.
 
 ## 0.3.0 - 2026-12-22
 

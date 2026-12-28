@@ -713,12 +713,14 @@ static u64 vk_queue_access_count (const R_Device* base_device)
 static i64 vk_native_format (const R_Device* base_device, R_Format format)
 {
     ASSERT(base_device);
+    UNUSED(base_device);
     return (i64)vk_format(format);
 }
 
 static R_Format vk_format_from_native (const R_Device* base_device, i64 format)
 {
     ASSERT(base_device);
+    UNUSED(base_device);
     return format_from_vk(format);
 }
 

@@ -16,7 +16,9 @@
 // order the app's queue runs them in. Render passes move their attachments from the initial to
 // the final layout as Vulkan's do.
 
-#define R_D3D12_SLOTS              (R_MAX_FRAMES_IN_FLIGHT + 1)
+// Two submissions per frame (composite + mirror present): keep 2x slots so frames never stall on the previous frame's fence
+#define R_D3D12_FRAME_SLOTS        (R_MAX_FRAMES_IN_FLIGHT * 2)
+#define R_D3D12_SLOTS              (R_D3D12_FRAME_SLOTS + 1)
 #define R_D3D12_SLOT_DESCRIPTORS   1024
 #define R_D3D12_VIEW_DESCRIPTORS   4096
 #define R_D3D12_TARGET_DESCRIPTORS 1024
@@ -24,7 +26,7 @@
 #define R_D3D12_MAX_GARBAGE        16
 #define R_D3D12_MAX_READBACKS      8
 #define R_D3D12_MAX_BLIT_FORMATS   4
-#define R_D3D12_WINDOW_BUFFERS     2
+#define R_D3D12_WINDOW_BUFFERS     3
 #define R_D3D12_NO_DESCRIPTOR      0xffffffffu
 
 namespace
@@ -1383,7 +1385,7 @@ static R_CmdBufferHandle d3d12_begin_frame (R_Device* base_device)
 {
     R_D3D12Device* device = d3d12_device(base_device);
     const u32      index  = device->frame_index;
-    device->frame_index   = (device->frame_index + 1) % R_MAX_FRAMES_IN_FLIGHT;
+    device->frame_index   = (device->frame_index + 1) % R_D3D12_FRAME_SLOTS;
     return begin_recording(device, index);
 }
 
@@ -1405,7 +1407,7 @@ static void d3d12_end_frame_present (R_Device* base_device, R_CmdBufferHandle cm
 
 static R_CmdBufferHandle d3d12_begin_immediate (R_Device* base_device)
 {
-    return begin_recording(d3d12_device(base_device), R_MAX_FRAMES_IN_FLIGHT);
+    return begin_recording(d3d12_device(base_device), R_D3D12_FRAME_SLOTS);
 }
 
 static void d3d12_end_immediate (R_Device* base_device, R_CmdBufferHandle cmd)
@@ -1806,11 +1808,11 @@ static b8 d3d12_read_image (R_Device* base_device, R_ImageHandle handle, u32 lay
     R_D3D12Image*  image  = device->images.try_get(handle);
     (void)layout;
     const u32 bytes = image ? r_format_bytes_per_pixel(image->format) : 0;
-    if (!image || !out_pixels || layer >= image->layers || out_size < (usize)image->width * image->height * bytes || device->recording[R_MAX_FRAMES_IN_FLIGHT])
+    if (!image || !out_pixels || layer >= image->layers || out_size < (usize)image->width * image->height * bytes || device->recording[R_D3D12_FRAME_SLOTS])
     {
         return false;
     }
-    const R_CmdBufferHandle cmd  = begin_recording(device, R_MAX_FRAMES_IN_FLIGHT);
+    const R_CmdBufferHandle cmd  = begin_recording(device, R_D3D12_FRAME_SLOTS);
     const R_D3D12Slot*      slot = cmd_slot(device, cmd);
     if (!slot)
     {

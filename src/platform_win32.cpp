@@ -2181,7 +2181,7 @@ static b8 win_create_window (OS_Window* window, const OS_WindowDesc& desc)
     }
     if (data->click_through)
     {
-        ex_style |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+        ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
     }
 
     RECT monitor_rect = {};
@@ -2217,6 +2217,10 @@ static b8 win_create_window (OS_Window* window, const OS_WindowDesc& desc)
         os_memory_release(data);
         window->data = nullptr;
         return false;
+    }
+    if (data->click_through)
+    {
+        SetLayeredWindowAttributes(data->hwnd, 0, 255, LWA_ALPHA);
     }
     // The client area gets the size, in points (or exact pixels when borderless), at the window's scale
     window->density = win_density(data->hwnd);
