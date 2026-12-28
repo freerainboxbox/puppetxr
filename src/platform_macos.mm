@@ -846,7 +846,24 @@ static b8 cocoa_create_window (OS_Window* window, const OS_WindowDesc& desc)
         data->topmost       = desc.options.topmost;
         data->click_through = desc.options.click_through;
         NSArray<NSScreen*>* screens = [NSScreen screens];
-        NSScreen*           target  = desc.options.display >= 0 && (NSUInteger)desc.options.display < screens.count ? screens[(NSUInteger)desc.options.display] : nil;
+        NSScreen*           target  = nil;
+        if (desc.options.display == OS_DISPLAY_WIDEST)
+        {
+            CGFloat best_width = -1.0;
+            for (NSScreen* screen in screens)
+            {
+                const CGFloat px_width = screen.frame.size.width * screen.backingScaleFactor;
+                if (px_width > best_width)
+                {
+                    best_width = px_width;
+                    target     = screen;
+                }
+            }
+        }
+        else if (desc.options.display >= 0 && (NSUInteger)desc.options.display < screens.count)
+        {
+            target = screens[(NSUInteger)desc.options.display];
+        }
         CGFloat             width   = (CGFloat)(desc.width ? desc.width : 1);
         CGFloat             height  = (CGFloat)(desc.height ? desc.height : 1);
         if (target && data->borderless && (desc.width == 0 || desc.height == 0))

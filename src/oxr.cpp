@@ -5134,7 +5134,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrCreateInstance (const XrInstanceCrea
     rt->lens_mask         = config.lens_mask;
     rt->welcome_dismissed = state.welcome_dismissed;
     rt->show_welcome      = rt->window && config.show_welcome && !state.welcome_dismissed && !config.window_click_through;
-    if (rt->window)
+    if (rt->window && !config.window_click_through)
     {
         os_capture_output_begin();
     }
@@ -6706,9 +6706,26 @@ static void window_tick (void* user) // NOLINT(misc-const-correctness): OS_Windo
         PROF_ZONE("window show");
         os_window_show(rt->window);
         rt->window_shown = true;
+        u32 shown_w = 0;
+        u32 shown_h = 0;
+        os_window_size(rt->window, shown_w, shown_h);
+        if (shown_w > 0 && shown_h > 0)
+        {
+            rt->window_pixel_width  = shown_w;
+            rt->window_pixel_height = shown_h;
+        }
         for (OXR_Session& shown : rt->sessions)
         {
-            shown.window_resized = shown.window_resized || shown.window_swapchain;
+            if (shown.window_swapchain && shown.device)
+            {
+                u32 sc_w = 0;
+                u32 sc_h = 0;
+                r_window_swapchain_size(shown.device, shown.window_swapchain, sc_w, sc_h);
+                if (shown_w != sc_w || shown_h != sc_h)
+                {
+                    shown.window_resized = true;
+                }
+            }
         }
     }
     if (rt->window_relative_pending)

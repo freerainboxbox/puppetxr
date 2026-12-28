@@ -1684,6 +1684,9 @@ struct Win32DisplaySearch
     i32  wanted;
     i32  index;
     b8   found;
+    i32  best_index;
+    LONG best_width;
+    char best_name[64];
     RECT rect;
 };
 
@@ -2124,12 +2127,17 @@ static BOOL CALLBACK win_monitor_enum (HMONITOR monitor, HDC dc, LPRECT rect, LP
     }
     char name[64] = {};
     os_win_from_wide(info.szDevice, name, sizeof(name));
-    LOG_DEBUG("Display %d: %s (%ld,%ld)-(%ld,%ld) %ldx%ld", search->index, name, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom, info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
-    if (search->index == search->wanted)
+    const LONG width  = info.rcMonitor.right - info.rcMonitor.left;
+    const LONG height = info.rcMonitor.bottom - info.rcMonitor.top;
+    LOG_INFO("Display %d: %s (%ld,%ld)-(%ld,%ld) %ldx%ld", search->index, name, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom, width, height);
+    const b8 pick = search->wanted == OS_DISPLAY_WIDEST ? (!search->found || width > search->best_width) : (search->index == search->wanted);
+    if (pick)
     {
-        search->rect  = info.rcMonitor;
-        search->found = true;
-        LOG_INFO("Placing mirror window on display %d (%s: %ld,%ld %ldx%ld)", search->index, name, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+        search->rect       = info.rcMonitor;
+        search->best_width = width;
+        search->best_index = search->index;
+        cstr_copy(search->best_name, sizeof(search->best_name), name);
+        search->found      = true;
     }
     search->index++;
     return TRUE;
@@ -2137,7 +2145,7 @@ static BOOL CALLBACK win_monitor_enum (HMONITOR monitor, HDC dc, LPRECT rect, LP
 
 static b8 win_find_display_rect (i32 display, RECT& out_rect)
 {
-    if (display < 0)
+    if (display < 0 && display != OS_DISPLAY_WIDEST)
     {
         return false;
     }
@@ -2148,6 +2156,7 @@ static b8 win_find_display_rect (i32 display, RECT& out_rect)
         LOG_WARNING("Display %d not found (%d display(s) available)", display, search.index);
         return false;
     }
+    LOG_INFO("Placing mirror window on display %d (%s: %ld,%ld %ldx%ld)", search.best_index, search.best_name, search.rect.left, search.rect.top, search.rect.right - search.rect.left, search.rect.bottom - search.rect.top);
     out_rect = search.rect;
     return true;
 }

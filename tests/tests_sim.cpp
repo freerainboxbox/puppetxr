@@ -343,6 +343,11 @@ TEST(Sim, window_display_and_overlay_options_parse_from_json)
     EXPECT_TRUE(config.window_has_position);
     EXPECT_EQ(config.window_x, -89);
     EXPECT_EQ(config.window_y, -1080);
+
+    EXPECT_TRUE(sim_parse_config(config, R"({ "window": { "display": "widest" } })"));
+    EXPECT_EQ(config.window_display, OS_DISPLAY_WIDEST);
+    EXPECT_TRUE(sim_parse_config(config, R"({ "window": { "display": "bogus" } })"));
+    EXPECT_EQ(config.window_display, OS_DISPLAY_WIDEST);
 }
 
 TEST(Sim, pose_udp_config_and_env_parse)

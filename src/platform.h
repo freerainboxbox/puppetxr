@@ -405,13 +405,16 @@ OS_LockFile*  os_lock_file_create   (const char* path, const void* data, usize s
 void          os_lock_file_release  (OS_LockFile* file); // deletes the file
 b8            os_lock_file_is_stale (const char* path);  // the file exists and no process holds it
 
+#define OS_DISPLAY_DEFAULT (-1)
+#define OS_DISPLAY_WIDEST  (-2)
+
 struct OS_WindowOptions
 {
-    b8  borderless    = {}; // no title bar or frame
-    b8  topmost       = {}; // stays above normal windows
-    b8  click_through = {}; // ignores mouse input and does not take keyboard focus
-    i32 display       = -1; // 0-based monitor index; -1 lets the window system choose
-    b8  has_position  = {}; // place at (x, y) in virtual desktop coordinates
+    b8  borderless    = {};                 // no title bar or frame
+    b8  topmost       = {};                 // stays above normal windows
+    b8  click_through = {};                 // ignores mouse input and does not take keyboard focus
+    i32 display       = OS_DISPLAY_DEFAULT; // 0-based monitor index, OS_DISPLAY_WIDEST or OS_DISPLAY_DEFAULT
+    b8  has_position  = {};                 // place at (x, y) in virtual desktop coordinates
     i32 x             = {};
     i32 y             = {};
 };

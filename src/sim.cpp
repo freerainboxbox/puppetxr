@@ -3382,10 +3382,22 @@ b8 sim_parse_config (SIM_Config& config, const char* json)
     json_find_bool(window, "topmost", config.window_topmost, config.window_topmost);
     json_find_bool(window, "click_through", config.window_click_through, config.window_click_through);
     json_find_bool(window, "scale_to_fit", config.window_scale_to_fit, config.window_scale_to_fit);
-    i32 display = -1;
-    if (json_find_int(window, "display", display) && display >= -1)
+    i32  display = OS_DISPLAY_DEFAULT;
+    char display_name[16] = {};
+    if (json_find_int(window, "display", display) && display >= OS_DISPLAY_DEFAULT)
     {
         config.window_display = display;
+    }
+    else if (json_find_string(window, "display", display_name, nullptr, sizeof(display_name)))
+    {
+        if (cstr_equal(display_name, "widest"))
+        {
+            config.window_display = OS_DISPLAY_WIDEST;
+        }
+        else
+        {
+            LOG_WARNING("Config: unknown window.display '%s'", display_name);
+        }
     }
     i32 win_x = 0;
     i32 win_y = 0;
