@@ -452,10 +452,13 @@ Per session, `r_create_window_swapchain` wraps a `VkSwapchainKHR` on that surfac
 the session's queue family can present (otherwise the session composites offscreen
 only and logs a warning). `present_frame` in `oxr.cpp` runs after `comp_compose` in
 `xrEndFrame`: acquire a window image, clear it to black, blit the composite target into the largest
-rectangle that fits without upscaling (black bars when the window is larger than the
-eye resolution), draw the ImGui panels built last (`ui_render`), submit waiting on the acquire semaphore and signalling the
-present semaphore, present. A failed acquire or a resize event recreates the window
-swapchain on the next frame.
+rectangle that fits without upscaling (or scaled up to fill the window while keeping aspect ratio when
+`window.scale_to_fit` is true, computed by `oxr_mirror_fit_rect`), draw the ImGui panels built last
+(`ui_render`), submit waiting on the acquire semaphore and signalling the present semaphore, present.
+A failed acquire or a resize event recreates the window swapchain on the next frame.
+With `window.borderless`, `window.topmost`, `window.click_through` and `window.display`, the mirror
+window can act as a borderless, non-activating side-by-side stereo overlay on a dedicated display
+without stealing mouse or keyboard focus from the host application.
 
 ### One flow on every platform: frames and the window tick
 

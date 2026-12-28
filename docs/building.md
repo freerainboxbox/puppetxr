@@ -42,7 +42,7 @@ Outputs: `build/gcc-debug/bin/libpuppetxr.so` (`puppetxr.dll` on Windows, `.dyli
 | `clang-tidy` | clang | Debug | `PUPPETXR_CLANG_TIDY`: every compile of the runtime and `puppetxrctl` also runs clang-tidy; a finding fails the build |
 | `dist` | clang | Release | `PUPPETXR_DIST`: the build we distribute, see Distribution |
 | `gcc-headless` | GCC | Debug | `PUPPETXR_HEADLESS_ONLY` |
-| `mingw-debug` | mingw-w64 GCC | Debug | Windows cross build on Linux, tests run in Wine (testing.md); not a release toolchain |
+| `mingw-debug` | mingw-w64 GCC | Debug | Windows cross build on Linux or macOS, tests run in Wine (testing.md); pass `-DCMAKE_CROSSCOMPILING_EMULATOR=<path/to/wine>` if `wine` is not on `PATH`; not a release toolchain |
 | `win-clang-debug`, `-release` | clang (MSVC ABI) | Debug, RelWithDebInfo | Windows |
 | `win-clang-asan` | clang (MSVC ABI) | Debug | ASan and UBSan; no LeakSanitizer or TSan on Windows; clang's ASan runtime DLL is copied next to the binaries and gtest is built sanitized too (the STL's annotations must match) |
 | `win-clang-tidy` | clang (MSVC ABI) | Debug | clang-tidy on the Windows code |

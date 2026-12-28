@@ -154,6 +154,7 @@ struct OS_Thread;
 struct OS_Window;
 struct OS_File;
 struct OS_Socket;
+struct OS_UdpSocket;
 struct OS_LockFile;
 struct OS_Library;
 struct OS_Process;
@@ -391,15 +392,34 @@ OS_SocketResult os_socket_receive   (const OS_Socket* socket, void* data, usize 
 b8            os_socket_wait        (const OS_Socket* socket, u32 timeout_ms, b8 for_writing = false); // readable (or closed), or writable
 void          os_socket_close       (OS_Socket* socket);
 
+// UDP sockets, non-blocking and closed on exec. os_udp_receive returns bytes read, 0 on would-block, -1 on error.
+OS_UdpSocket* os_udp_bind           (const char* address, u16 port); // port 0 lets the system pick one
+u16           os_udp_port           (const OS_UdpSocket* socket);
+b8            os_udp_send           (const OS_UdpSocket* socket, const char* address, u16 port, const void* data, usize size);
+i32           os_udp_receive        (const OS_UdpSocket* socket, void* data, usize capacity);
+void          os_udp_close          (OS_UdpSocket* socket);
+
 // A file that holds an exclusive lock while its process lives. The kernel drops the lock however
 // the process ends, so a file without a holder is stale, even after a crash.
 OS_LockFile*  os_lock_file_create   (const char* path, const void* data, usize size);
 void          os_lock_file_release  (OS_LockFile* file); // deletes the file
 b8            os_lock_file_is_stale (const char* path);  // the file exists and no process holds it
 
+struct OS_WindowOptions
+{
+    b8  borderless    = {}; // no title bar or frame
+    b8  topmost       = {}; // stays above normal windows
+    b8  click_through = {}; // ignores mouse input and does not take keyboard focus
+    i32 display       = -1; // 0-based monitor index; -1 lets the window system choose
+    b8  has_position  = {}; // place at (x, y) in virtual desktop coordinates
+    i32 x             = {};
+    i32 y             = {};
+};
+
 const char*   os_video_driver       (); // "x11", "wayland", "windows", "cocoa", "offscreen"; null when headless. $PUPPETXR_VIDEO_DRIVER picks one at os_initialize
 b8            os_set_video_driver   (const char* driver); // restarts video on that driver; destroy every window first. A failed switch keeps the old one
 OS_Window*    os_create_window      (const char* title, u32 width, u32 height, b8 vulkan, u32 x11_visual = 0, b8 hidden = false); // x11_visual: the X visual id the window must have, for GLX
+OS_Window*    os_create_window_ex   (const char* title, u32 width, u32 height, b8 vulkan, const OS_WindowOptions& options, u32 x11_visual = 0, b8 hidden = false);
 b8            os_window_native_handles (OS_Window* window, OS_WindowNative& out_native); // false for drivers without a native window
 void          os_destroy_window     (OS_Window* window);
 u32           os_window_id          (const OS_Window* window); // the id raw events carry, never 0

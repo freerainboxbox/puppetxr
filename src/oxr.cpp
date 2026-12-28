@@ -3856,6 +3856,8 @@ static b8 destroy_instance (OXR_InstanceHandle handle)
         replay_stop_locked(rt);
         sim_destroy(rt->sim);
         rt->sim = nullptr;
+        os_udp_close(rt->pose_udp);
+        rt->pose_udp = nullptr;
         release_prop_models(rt);
         close_anchor_store_locked(rt);
         load_room_locked(rt, "", 0);
@@ -4718,6 +4720,32 @@ b8 oxr_mirror_present_due (u64& due_ns, u64 now_ns, u64 period_ns)
     return true;
 }
 
+void oxr_mirror_fit_rect (u32 window_width, u32 window_height, u32 target_width, u32 target_height, b8 scale_to_fit, i32& out_x, i32& out_y, u32& out_width, u32& out_height)
+{
+    if (window_width == 0 || window_height == 0 || target_width == 0 || target_height == 0)
+    {
+        out_x      = 0;
+        out_y      = 0;
+        out_width  = 0;
+        out_height = 0;
+        return;
+    }
+    const f32 fit   = zm::min((f32)window_width / (f32)target_width, (f32)window_height / (f32)target_height);
+    const f32 scale = scale_to_fit ? fit : zm::min(fit, 1.0f);
+    out_width       = zm::max((u32)((f32)target_width * scale + 0.5f), 1u);
+    out_height      = zm::max((u32)((f32)target_height * scale + 0.5f), 1u);
+    out_width       = zm::min(out_width, window_width);
+    out_height      = zm::min(out_height, window_height);
+    out_x           = (i32)(window_width - out_width) / 2;
+    out_y           = (i32)(window_height - out_height) / 2;
+}
+
+u16 oxr_pose_udp_port ()
+{
+    const OXR_Lock lock(__func__);
+    return os_udp_port(runtime()->pose_udp);
+}
+
 b8 oxr_frame_ready ()
 {
     const OXR_Lock lock(__func__);
@@ -4876,9 +4904,18 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrEnumerateInstanceExtensionProperties
 }
 
 // Hidden until a session shows it; the logo is its icon where windows have their own
-static OS_Window* create_mirror_window (u32 width, u32 height, u32 x11_visual)
+static OS_Window* create_mirror_window (const SIM_Config& config, u32 width, u32 height, u32 x11_visual)
 {
-    OS_Window* const window = os_create_window("puppetxr", width, height, true, x11_visual, true);
+    const OS_WindowOptions options = {
+        .borderless    = config.window_borderless,
+        .topmost       = config.window_topmost,
+        .click_through = config.window_click_through,
+        .display       = config.window_display,
+        .has_position  = config.window_has_position,
+        .x             = config.window_x,
+        .y             = config.window_y,
+    };
+    OS_Window* const window = os_create_window_ex("puppetxr", width, height, true, options, x11_visual, true);
     if (window)
     {
         os_window_set_icon(window, oxr_embedded_icon, oxr_embedded_icon_count);
@@ -5077,7 +5114,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrCreateInstance (const XrInstanceCrea
     if (!config.headless && !rt->window)
     {
         const u64 window_start = os_monotonic_ns();
-        rt->window             = create_mirror_window(config.window_width, config.window_height, 0);
+        rt->window             = create_mirror_window(config, config.window_width, config.window_height, 0);
         rt->window_shown       = false;
         oxr_startup.window    += os_monotonic_ns() - window_start;
         if (!rt->window)
@@ -5096,7 +5133,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrCreateInstance (const XrInstanceCrea
     rt->show_ui           = config.show_ui;
     rt->lens_mask         = config.lens_mask;
     rt->welcome_dismissed = state.welcome_dismissed;
-    rt->show_welcome      = rt->window && config.show_welcome && !state.welcome_dismissed;
+    rt->show_welcome      = rt->window && config.show_welcome && !state.welcome_dismissed && !config.window_click_through;
     if (rt->window)
     {
         os_capture_output_begin();
@@ -5127,6 +5164,19 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrCreateInstance (const XrInstanceCrea
     rt->exit_requested = false;
     rt->unfocused      = false;
     rt->user_absent    = false;
+    rt->pose_udp_base  = config.devices[(u32)SIM_Device::Head].pose;
+    if (config.pose_udp_enabled)
+    {
+        rt->pose_udp = os_udp_bind(config.pose_udp_address, (u16)config.pose_udp_port);
+        if (rt->pose_udp)
+        {
+            LOG_INFO("Head-pose UDP listener on %s:%u", config.pose_udp_address, (u32)os_udp_port(rt->pose_udp));
+        }
+        else
+        {
+            LOG_WARNING("Cannot start head-pose UDP listener on %s:%u", config.pose_udp_address, config.pose_udp_port);
+        }
+    }
     if (replay)
     {
         replay_begin_locked(rt, replay);
@@ -5991,13 +6041,13 @@ static R_WindowTarget mirror_window_target (OXR_Runtime* rt, OXR_Instance* inst,
         {
             LOG_WARNING("No X11 video for the GLX mirror window");
         }
-        rt->window            = create_mirror_window(width, height, x11_visual);
+        rt->window            = create_mirror_window(sim_get_config(rt->sim), width, height, x11_visual);
         rt->window_shown      = false;
         rt->window_x11_visual = rt->window ? x11_visual : 0;
         if (!rt->window)
         {
             LOG_WARNING("Cannot make the mirror window with the app's visual 0x%x", x11_visual);
-            rt->window = create_mirror_window(width, height, 0);
+            rt->window = create_mirror_window(sim_get_config(rt->sim), width, height, 0);
             if (maximized)
             {
                 os_window_maximize(rt->window);
@@ -6352,7 +6402,7 @@ static void pump_window_events (OXR_Runtime* rt, OXR_Session* sess)
                 // Where the click is, not where the UI saw the mouse last frame: a click may come
                 // with the move that brought it over a panel or away from one. The click that
                 // focuses the window comes on the title bar too, as on its close button
-                if (down && event.key == OS_Key::MouseLeft && rt->window && in_client_area(rt, event.x, event.y) && !ui_takes_click(sess, event.x, event.y))
+                if (!config.window_click_through && down && event.key == OS_Key::MouseLeft && rt->window && in_client_area(rt, event.x, event.y) && !ui_takes_click(sess, event.x, event.y))
                 {
                     capture_mouse(rt, sess, true);
                     rt->capture_click = true;
@@ -6593,18 +6643,19 @@ static void present_frame (OXR_Runtime* rt, OXR_Session* sess)
         return;
     }
 
-    // Fit the native-resolution target into the window without ever upscaling it
-    u32 width = 0;
-    u32 height = 0;
-    u32 target_width = 0;
+    // Fit the composite target into the window (without upscaling unless window.scale_to_fit is on)
+    u32 width         = 0;
+    u32 height        = 0;
+    u32 target_width  = 0;
     u32 target_height = 0;
     r_window_swapchain_size(device, sess->window_swapchain, width, height);
     comp_target_size(sess->compositor, target_width, target_height);
-    const f32    fit   = zm::min((f32)width / (f32)target_width, (f32)height / (f32)target_height);
-    const f32    scale = zm::min(fit, 1.0f);
-    const u32    dst_w = zm::max((u32)((f32)target_width * scale), 1u);
-    const u32    dst_h = zm::max((u32)((f32)target_height * scale), 1u);
-    const R_Rect dst   = { (i32)(width - dst_w) / 2, (i32)(height - dst_h) / 2, dst_w, dst_h };
+    i32 dst_x = 0;
+    i32 dst_y = 0;
+    u32 dst_w = 0;
+    u32 dst_h = 0;
+    oxr_mirror_fit_rect(width, height, target_width, target_height, sim_get_config(rt->sim).window_scale_to_fit, dst_x, dst_y, dst_w, dst_h);
+    const R_Rect dst = { dst_x, dst_y, dst_w, dst_h };
 
     const R_CmdBufferHandle cmd = r_begin_frame(device);
     r_cmd_transition_image(device, cmd, comp_target(sess->compositor), R_ImageLayout::ColorAttachment, R_ImageLayout::TransferSrc);
@@ -6665,7 +6716,10 @@ static void window_tick (void* user) // NOLINT(misc-const-correctness): OS_Windo
         rt->window_relative_pending = false;
         os_window_set_relative_mouse(rt->window, rt->mouse_captured);
     }
-    os_window_keep_cursor(rt->window, rt->mouse_captured);
+    if (!rt->sim || !sim_get_config(rt->sim).window_click_through)
+    {
+        os_window_keep_cursor(rt->window, rt->mouse_captured);
+    }
     rt->window_refresh_hz = os_window_refresh_rate(rt->window);
     u32 width  = 0;
     u32 height = 0;
@@ -6769,6 +6823,31 @@ static XRAPI_ATTR XrResult XRAPI_CALL oxr_xrWaitFrame (XrSession session, const 
     {
         PROF_ZONE("window events");
         pump_window_events(rt, sess);
+    }
+    if (rt->pose_udp && !rt->replay)
+    {
+        u8   packet[64] = {};
+        Pose latest     = {};
+        b8   have_pose  = false;
+        const SIM_UdpPoseFormat format = sim_get_config(rt->sim).pose_udp_format;
+        for (u32 i = 0; i < 256; i++)
+        {
+            const i32 received = os_udp_receive(rt->pose_udp, packet, sizeof(packet));
+            if (received <= 0)
+            {
+                break;
+            }
+            Pose parsed = {};
+            if (sim_parse_udp_pose(packet, (usize)received, format, rt->pose_udp_base, parsed))
+            {
+                latest    = parsed;
+                have_pose = true;
+            }
+        }
+        if (have_pose)
+        {
+            sim_set_device_pose(rt->sim, SIM_Device::Head, latest);
+        }
     }
 
     const u64 now = os_time_ns();

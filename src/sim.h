@@ -120,6 +120,15 @@ enum class SIM_MirrorView : u8
     Both,
 };
 
+#define SIM_UDP_POSE_MAGIC 0x50585250u // 'P','X','R','P' little-endian
+
+enum class SIM_UdpPoseFormat : u8
+{
+    Auto = 0,  // accepts 32-byte PXRP quaternion packets and 48-byte OpenTrack 6-double packets
+    OpenTrack, // 48-byte little-endian double[6]: [tx_cm, ty_cm, tz_cm, yaw_deg, pitch_deg, roll_deg]
+    Pose,      // 32-byte little-endian: u32 magic, f32 pos[3] (m), f32 quat[4] (x, y, z, w)
+};
+
 enum class SIM_InputType : u8
 {
     Bool = 0,
@@ -921,6 +930,14 @@ struct SIM_Config
     u32              window_width;
     u32              window_height;
     b8               window_maximized; // window_width and window_height are then the restored size
+    b8               window_borderless;
+    b8               window_topmost;
+    b8               window_click_through;
+    b8               window_scale_to_fit; // upscale the composite target to fill the mirror window
+    i32              window_display;      // 0-based monitor index; -1 lets the window system choose
+    b8               window_has_position;
+    i32              window_x;
+    i32              window_y;
 
     f32              refresh_rate_hz;
     i64              display_period_ns; // derived from refresh_rate_hz
@@ -929,7 +946,8 @@ struct SIM_Config
 
     u32              view_width;  // per eye; apps cannot change resolution later, so this is fixed per run
     u32              view_height;
-    f32              fov_degrees; // full angle per eye, both axes
+    f32              fov_degrees;          // full horizontal angle per eye; also vertical when fov_vertical_degrees is 0
+    f32              fov_vertical_degrees; // full vertical angle per eye; 0 means equal to fov_degrees
     f32              mask_radius; // lens mask: an ellipse this many half-extents of the view wide cuts the corners; 0 none
     f32              ipd;
     SIM_MirrorView   mirror_view;
@@ -1001,6 +1019,11 @@ struct SIM_Config
     u32              control_port;        // 0 lets the system pick one
     char             control_address[64]; // 127.0.0.1; any other address exposes the simulator to that network
     b8               control_paused;      // hold the first frame until a client steps or resumes
+
+    b8                pose_udp_enabled;    // listen for head pose datagrams on UDP without enabling GPU snapshots
+    u32               pose_udp_port;       // default 4242 (OpenTrack); 0 lets the system pick one
+    char              pose_udp_address[64];
+    SIM_UdpPoseFormat pose_udp_format;
 
     char             disabled_extensions[SIM_MAX_DISABLED_EXTENSIONS][SIM_MAX_EXTENSION_NAME]; // never offered, to test apps without them
     u32              disabled_extensions_count;
@@ -1311,3 +1334,6 @@ void              sim_reset_poses            (SIM_Sim* sim); // head and hands b
 // Hash of everything an app observes from the simulator: time, frame index, local origin,
 // device poses, velocities, active flags and inputs. Haptics are app output and not included.
 u64               sim_state_hash             (const SIM_Sim* sim);
+
+// Parses a head-pose UDP datagram relative to base_pose; false on bad size, magic or non-finite values
+b8                sim_parse_udp_pose         (const u8* data, usize size, SIM_UdpPoseFormat format, const Pose& base_pose, Pose& out_pose);

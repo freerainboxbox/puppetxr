@@ -1,6 +1,6 @@
 # Recording format
 
-`src/rec.h`, `src/rec.cpp`. Format version 7; versions 1 to 6 still read. File extension `.xrrec` by convention.
+`src/rec.h`, `src/rec.cpp`. Format version 8; versions 1 to 7 still read. File extension `.xrrec` by convention.
 
 A recording stores the simulator state an app observes, once per `xrWaitFrame`, not
 the keyboard and mouse events that produced it. Replays therefore do not depend on
@@ -44,6 +44,7 @@ Header payload:
 | skeleton change period | from version 2: u64 ns, `body_tracking.skeleton_change_period_ms`, 0 never. Version 1 has none and reads as 0 |
 | environment depth sensor | from version 3 (`SIM_DepthModel`, `environment_depth` in docs/config.md): u32 width, u32 height, u64 period ns, u64 latency ns, u64 pose delay ns, f32 baseline, f32 noise, u32 noise cell, u64 seed, f32 uncovered width, center, height, depth; from version 5: u32 raycast (0 depth, 1 mesh), u64 raycast latency ns, f32 lower view pitch, width, height in degrees; values outside the config's ranges fail the load. Versions 1 and 2 recorded depth from the eye views at every frame and read as the `eyes` model at 320 x 320; versions 1 to 4 cast environment raycasts against the global mesh and read as `mesh` |
 | hand aim | from version 7 (`SIM_HandAim`, `hands.aim` in docs/config.md): u32 model (0 grip, 1 pivot), Vec3 origin, Vec3 pivot, f32 hand weight, Vec3 hand direction; values outside the config's ranges fail the load. Versions 1 to 6 aimed tracked hands with the aim offset and read as `grip` |
+| vertical fov degrees | from version 8 (`views.fov_vertical_degrees` in docs/config.md): f32 full vertical angle in `(1, 179)` degrees, or 0 for square FOV equal to `fov_degrees`. Versions 1 to 7 read as 0 |
 
 A Name is a u8 length (1..63) followed by that many bytes of `[a-z0-9_/.-]`.
 

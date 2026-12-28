@@ -2356,6 +2356,54 @@ TEST(Platform, sockets_connect_send_and_receive)
     EXPECT_EQ(os_socket_listen("not an address", 0), nullptr);
 }
 
+TEST(Platform, udp_sockets_bind_send_and_receive)
+{
+    OS_UdpSocket* receiver = os_udp_bind("127.0.0.1", 0);
+    ASSERT_NE(receiver, nullptr);
+    defer { os_udp_close(receiver); };
+    const u16 port = os_udp_port(receiver);
+    EXPECT_NE(port, 0);
+
+    u8 buffer[64] = {};
+    EXPECT_EQ(os_udp_receive(receiver, buffer, sizeof(buffer)), 0);
+
+    OS_UdpSocket* sender = os_udp_bind("127.0.0.1", 0);
+    ASSERT_NE(sender, nullptr);
+    defer { os_udp_close(sender); };
+
+    const char first[]  = "pose1";
+    const char second[] = "pose22";
+    ASSERT_TRUE(os_udp_send(sender, "127.0.0.1", port, first, 5));
+    ASSERT_TRUE(os_udp_send(sender, "127.0.0.1", port, second, 6));
+
+    i32 n1 = 0;
+    for (u32 i = 0; i < 50 && n1 == 0; i++)
+    {
+        n1 = os_udp_receive(receiver, buffer, sizeof(buffer));
+        if (n1 == 0)
+        {
+            os_sleep_ns(1000000);
+        }
+    }
+    EXPECT_EQ(n1, 5);
+    EXPECT_TRUE(memory_equal(buffer, first, 5));
+
+    i32 n2 = 0;
+    for (u32 i = 0; i < 50 && n2 == 0; i++)
+    {
+        n2 = os_udp_receive(receiver, buffer, sizeof(buffer));
+        if (n2 == 0)
+        {
+            os_sleep_ns(1000000);
+        }
+    }
+    EXPECT_EQ(n2, 6);
+    EXPECT_TRUE(memory_equal(buffer, second, 6));
+    EXPECT_EQ(os_udp_receive(receiver, buffer, sizeof(buffer)), 0);
+
+    EXPECT_EQ(os_udp_bind("not an address", 0), nullptr);
+}
+
 // Saves an environment variable and puts it back at the end of the scope
 namespace
 {

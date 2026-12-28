@@ -3213,6 +3213,9 @@ void sim_default_config (SIM_Config& config)
     cstr_copy(config.runtime_name, sizeof(config.runtime_name), "puppetxr");
     cstr_copy(config.room, sizeof(config.room), "living_room");
     cstr_copy(config.control_address, sizeof(config.control_address), "127.0.0.1");
+    cstr_copy(config.pose_udp_address, sizeof(config.pose_udp_address), "127.0.0.1");
+    config.pose_udp_port   = 4242;
+    config.pose_udp_format = SIM_UdpPoseFormat::Auto;
     config.user_id       = 1;
     config.origin_offset = zm::POSE_IDENTITY;
     config.headless      = PUPPETXR_HEADLESS_ONLY != 0;
@@ -3222,6 +3225,7 @@ void sim_default_config (SIM_Config& config)
     config.window_width     = 1280;
     config.window_height    = 720;
     config.window_maximized = true;
+    config.window_display   = -1;
 
     config.clock_mode        = SIM_ClockMode::Realtime;
     config.graphics_apis     = SIM_GRAPHICS_ALL;
@@ -3374,6 +3378,31 @@ b8 sim_parse_config (SIM_Config& config, const char* json)
     json_find_uint(window, "width", config.window_width, config.window_width);
     json_find_bool(window, "maximized", config.window_maximized, config.window_maximized);
     json_find_uint(window, "height", config.window_height, config.window_height);
+    json_find_bool(window, "borderless", config.window_borderless, config.window_borderless);
+    json_find_bool(window, "topmost", config.window_topmost, config.window_topmost);
+    json_find_bool(window, "click_through", config.window_click_through, config.window_click_through);
+    json_find_bool(window, "scale_to_fit", config.window_scale_to_fit, config.window_scale_to_fit);
+    i32 display = -1;
+    if (json_find_int(window, "display", display) && display >= -1)
+    {
+        config.window_display = display;
+    }
+    i32 win_x = 0;
+    i32 win_y = 0;
+    const b8 has_x = json_find_int(window, "x", win_x);
+    const b8 has_y = json_find_int(window, "y", win_y);
+    if (has_x || has_y)
+    {
+        config.window_has_position = true;
+        if (has_x)
+        {
+            config.window_x = win_x;
+        }
+        if (has_y)
+        {
+            config.window_y = win_y;
+        }
+    }
 
     const JsonValue clock = json_find(root, "clock");
     char            mode[32] = {};
@@ -3420,6 +3449,18 @@ b8 sim_parse_config (SIM_Config& config, const char* json)
     json_find_uint(views, "width", config.view_width, config.view_width);
     json_find_uint(views, "height", config.view_height, config.view_height);
     json_find_float(views, "fov_degrees", config.fov_degrees, config.fov_degrees);
+    f32 fov_v = 0.0f;
+    if (json_find_float(views, "fov_vertical_degrees", fov_v))
+    {
+        if (zm::is_finite(fov_v) && (fov_v == 0.0f || (fov_v > 1.0f && fov_v < 179.0f)))
+        {
+            config.fov_vertical_degrees = fov_v;
+        }
+        else
+        {
+            LOG_WARNING("Config: views.fov_vertical_degrees must be 0 or in (1, 179), not %.2f", (f64)fov_v);
+        }
+    }
     json_find_float(views, "ipd", config.ipd, config.ipd);
     json_find_float(views, "mask_radius", config.mask_radius, config.mask_radius);
     json_find_bool(views, "lens_mask", config.lens_mask, config.lens_mask);
@@ -3711,6 +3752,34 @@ b8 sim_parse_config (SIM_Config& config, const char* json)
         read_models(models, config);
     }
 
+    const JsonValue pose_udp = json_find(root, "pose_udp");
+    if (json_is_object(pose_udp))
+    {
+        json_find_bool(pose_udp, "enabled", config.pose_udp_enabled, config.pose_udp_enabled);
+        json_find_uint(pose_udp, "port", config.pose_udp_port, config.pose_udp_port);
+        json_find_string(pose_udp, "address", config.pose_udp_address, nullptr, sizeof(config.pose_udp_address), config.pose_udp_address);
+        char format[16] = {};
+        if (json_find_string(pose_udp, "format", format, nullptr, sizeof(format)))
+        {
+            if (cstr_equal(format, "auto"))
+            {
+                config.pose_udp_format = SIM_UdpPoseFormat::Auto;
+            }
+            else if (cstr_equal(format, "opentrack"))
+            {
+                config.pose_udp_format = SIM_UdpPoseFormat::OpenTrack;
+            }
+            else if (cstr_equal(format, "pose"))
+            {
+                config.pose_udp_format = SIM_UdpPoseFormat::Pose;
+            }
+            else
+            {
+                LOG_WARNING("Config: unknown pose_udp.format '%s'", format);
+            }
+        }
+    }
+
     const JsonValue anchors = json_find(root, "anchors");
     if (json_is_object(anchors))
     {
@@ -3879,6 +3948,18 @@ void sim_apply_env (SIM_Config& config)
     if (const char* value = os_env("PUPPETXR_CONTROL_PAUSED"))
     {
         config.control_paused = !cstr_equal(value, "0");
+    }
+    if (const char* value = os_env("PUPPETXR_POSE_UDP"))
+    {
+        config.pose_udp_enabled = !cstr_equal(value, "0");
+    }
+    if (const char* value = os_env("PUPPETXR_POSE_UDP_PORT"))
+    {
+        config.pose_udp_port = (u32)parse_u64(value);
+    }
+    if (const char* value = os_env("PUPPETXR_POSE_UDP_ADDRESS"))
+    {
+        cstr_copy(config.pose_udp_address, sizeof(config.pose_udp_address), value);
     }
     if (const char* value = os_env("PUPPETXR_DISABLE_EXTENSIONS"))
     {
@@ -5857,8 +5938,9 @@ static Pose grip_under_pivot_aim (const SIM_Sim* sim, SIM_Device hand, const Pos
 
 static void view_pose (const SIM_Sim* sim, const Pose& head, u32 view, Pose& out_pose, Fov& out_fov)
 {
-    const f32 half = sim->config.fov_degrees * 0.5f * zm::DEG_TO_RAD;
-    out_fov        = { .angle_left = -half, .angle_right = half, .angle_up = half, .angle_down = -half };
+    const f32 half_h = sim->config.fov_degrees * 0.5f * zm::DEG_TO_RAD;
+    const f32 half_v = (sim->config.fov_vertical_degrees > 0.0f ? sim->config.fov_vertical_degrees : sim->config.fov_degrees) * 0.5f * zm::DEG_TO_RAD;
+    out_fov          = { .angle_left = -half_h, .angle_right = half_h, .angle_up = half_v, .angle_down = -half_v };
     if (view >= SIM_MAX_VIEWS)
     {
         ASSERT_MSG(false, "invalid view %u", view);
@@ -9165,4 +9247,75 @@ u32 sim_gesture_events (const SIM_Sim* sim, u32 play, SIM_GestureEvent* out_even
         count += event.play == play ? 1u : 0u;
     }
     return count;
+}
+
+static b8 finite_f64 (f64 value)
+{
+    return value == value && value > -1e30 && value < 1e30;
+}
+
+b8 sim_parse_udp_pose (const u8* data, usize size, SIM_UdpPoseFormat format, const Pose& base_pose, Pose& out_pose)
+{
+    if (!data)
+    {
+        return false;
+    }
+    const b8 allow_pose      = format == SIM_UdpPoseFormat::Auto || format == SIM_UdpPoseFormat::Pose;
+    const b8 allow_opentrack = format == SIM_UdpPoseFormat::Auto || format == SIM_UdpPoseFormat::OpenTrack;
+
+    if (allow_pose && size == 32)
+    {
+        u32 magic = 0;
+        f32 p[3]  = {};
+        f32 q[4]  = {};
+        memory_copy(&magic, data, 4);
+        memory_copy(p, data + 4, 12);
+        memory_copy(q, data + 16, 16);
+        if (magic != SIM_UDP_POSE_MAGIC)
+        {
+            return false;
+        }
+        if (!zm::is_finite(p[0]) || !zm::is_finite(p[1]) || !zm::is_finite(p[2]) || !zm::is_finite(q[0]) || !zm::is_finite(q[1]) || !zm::is_finite(q[2]) || !zm::is_finite(q[3]))
+        {
+            return false;
+        }
+        const f32 len = zm::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (len < 0.5f || len > 2.0f)
+        {
+            return false;
+        }
+        const Quat rel = zm::normalize(Quat{ q[0], q[1], q[2], q[3] });
+        out_pose       = {
+            .position    = base_pose.position + zm::rotate(base_pose.orientation, Vec3{ p[0], p[1], p[2] }),
+            .orientation = zm::normalize(base_pose.orientation * rel),
+        };
+        return true;
+    }
+
+    if (allow_opentrack && size == 48)
+    {
+        f64 v[6] = {};
+        memory_copy(v, data, sizeof(v));
+        for (u32 i = 0; i < 6; i++)
+        {
+            if (!finite_f64(v[i]))
+            {
+                return false;
+            }
+        }
+        const Vec3 offset  = { (f32)(v[0] * 0.01), (f32)(v[1] * 0.01), (f32)(v[2] * 0.01) };
+        const f32  yaw     = -(f32)v[3] * zm::DEG_TO_RAD;
+        const f32  pitch   = (f32)v[4] * zm::DEG_TO_RAD;
+        const f32  roll    = (f32)v[5] * zm::DEG_TO_RAD;
+        const Quat q_yaw   = zm::quat_from_axis_angle({ 0.0f, 1.0f, 0.0f }, yaw);
+        const Quat q_pitch = zm::quat_from_axis_angle({ 1.0f, 0.0f, 0.0f }, pitch);
+        const Quat q_roll  = zm::quat_from_axis_angle({ 0.0f, 0.0f, 1.0f }, roll);
+        const Quat rel     = zm::normalize(q_yaw * q_pitch * q_roll);
+        out_pose           = {
+            .position    = base_pose.position + zm::rotate(base_pose.orientation, offset),
+            .orientation = zm::normalize(base_pose.orientation * rel),
+        };
+        return true;
+    }
+    return false;
 }

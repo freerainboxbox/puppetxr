@@ -1387,6 +1387,117 @@ TEST_F(OxrTest, locate_views)
     EXPECT_EQ(xr.xrLocateViews(session, &info, &state, 2, &count, views), XR_ERROR_HANDLE_INVALID);
 }
 
+TEST_F(OxrTest, locate_views_reports_independent_vertical_fov)
+{
+    char dir[OS_MAX_PATH] = {};
+    ASSERT_TRUE(os_temp_dir(dir, sizeof(dir)));
+    char cfg_path[OS_MAX_PATH] = {};
+    cstr_format(cfg_path, sizeof(cfg_path), "%s/puppetxr_fov_v_test.json", dir);
+    const char* json = R"({ "views": { "width": 1920, "height": 1080, "fov_degrees": 60, "fov_vertical_degrees": 36 } })";
+    ASSERT_TRUE(os_write_file(cfg_path, json, cstr_length(json)));
+    os_set_env("PUPPETXR_CONFIG", cfg_path);
+    defer {
+        os_unset_env("PUPPETXR_CONFIG");
+        os_delete_file(cfg_path);
+    };
+
+    create_headless_instance();
+    create_session();
+    begin_session();
+    const XrFrameState frame_state = frame();
+    const XrSpace      stage       = reference_space(XR_REFERENCE_SPACE_TYPE_STAGE);
+
+    XrViewLocateInfo info = { .type = XR_TYPE_VIEW_LOCATE_INFO, .viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, .displayTime = frame_state.predictedDisplayTime, .space = stage };
+    XrViewState      state = { .type = XR_TYPE_VIEW_STATE };
+    u32              count = 0;
+    XrView           views[2] = { { .type = XR_TYPE_VIEW }, { .type = XR_TYPE_VIEW } };
+    ASSERT_EQ(xr.xrLocateViews(session, &info, &state, 2, &count, views), XR_SUCCESS);
+    EXPECT_NEAR(views[0].fov.angleLeft, -30.0f * zm::DEG_TO_RAD, 1e-5f);
+    EXPECT_NEAR(views[0].fov.angleRight, 30.0f * zm::DEG_TO_RAD, 1e-5f);
+    EXPECT_NEAR(views[0].fov.angleUp, 18.0f * zm::DEG_TO_RAD, 1e-5f);
+    EXPECT_NEAR(views[0].fov.angleDown, -18.0f * zm::DEG_TO_RAD, 1e-5f);
+}
+
+TEST(OxrMirrorFitTest, scale_to_fit_upscales_sbs_target_to_fill_display)
+{
+    i32 x = 0;
+    i32 y = 0;
+    u32 w = 0;
+    u32 h = 0;
+
+    // Default (no upscaling): 2560x720 SBS target sits centered unscaled inside 3840x1080
+    oxr_mirror_fit_rect(3840, 1080, 2560, 720, false, x, y, w, h);
+    EXPECT_EQ(x, 640);
+    EXPECT_EQ(y, 180);
+    EXPECT_EQ(w, 2560u);
+    EXPECT_EQ(h, 720u);
+
+    // With scale_to_fit: 2560x720 SBS target fills 3840x1080 edge to edge
+    oxr_mirror_fit_rect(3840, 1080, 2560, 720, true, x, y, w, h);
+    EXPECT_EQ(x, 0);
+    EXPECT_EQ(y, 0);
+    EXPECT_EQ(w, 3840u);
+    EXPECT_EQ(h, 1080u);
+
+    // Downscaling works identically in both modes
+    oxr_mirror_fit_rect(1920, 540, 3840, 1080, false, x, y, w, h);
+    EXPECT_EQ(x, 0);
+    EXPECT_EQ(y, 0);
+    EXPECT_EQ(w, 1920u);
+    EXPECT_EQ(h, 540u);
+    oxr_mirror_fit_rect(1920, 540, 3840, 1080, true, x, y, w, h);
+    EXPECT_EQ(x, 0);
+    EXPECT_EQ(y, 0);
+    EXPECT_EQ(w, 1920u);
+    EXPECT_EQ(h, 540u);
+}
+
+TEST_F(OxrTest, udp_pose_drives_head_and_drains_stale_packets)
+{
+    char dir[OS_MAX_PATH] = {};
+    ASSERT_TRUE(os_temp_dir(dir, sizeof(dir)));
+    char cfg_path[OS_MAX_PATH] = {};
+    cstr_format(cfg_path, sizeof(cfg_path), "%s/puppetxr_udp_pose_test.json", dir);
+    const char* json = R"({ "pose_udp": { "enabled": true, "address": "127.0.0.1", "port": 0, "format": "auto" } })";
+    ASSERT_TRUE(os_write_file(cfg_path, json, cstr_length(json)));
+    os_set_env("PUPPETXR_CONFIG", cfg_path);
+    defer {
+        os_unset_env("PUPPETXR_CONFIG");
+        os_delete_file(cfg_path);
+    };
+
+    create_headless_instance();
+    create_session();
+    begin_session();
+
+    const u16 port = oxr_pose_udp_port();
+    ASSERT_NE(port, 0);
+
+    OS_UdpSocket* sender = os_udp_bind("127.0.0.1", 0);
+    ASSERT_NE(sender, nullptr);
+    defer { os_udp_close(sender); };
+
+    // Send a stale packet (+10 deg yaw) followed immediately by the newest (+90 deg yaw)
+    const f64 stale[6]  = { 0.0, 0.0, 0.0, 10.0, 0.0, 0.0 };
+    const f64 newest[6] = { 0.0, 0.0, 0.0, 90.0, 0.0, 0.0 };
+    ASSERT_TRUE(os_udp_send(sender, "127.0.0.1", port, stale, sizeof(stale)));
+    ASSERT_TRUE(os_udp_send(sender, "127.0.0.1", port, newest, sizeof(newest)));
+    os_sleep_ns(10000000);
+
+    const XrFrameState frame_state = frame();
+    const XrSpace      stage       = reference_space(XR_REFERENCE_SPACE_TYPE_STAGE);
+    XrViewLocateInfo   info        = { .type = XR_TYPE_VIEW_LOCATE_INFO, .viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, .displayTime = frame_state.predictedDisplayTime, .space = stage };
+    XrViewState        state       = { .type = XR_TYPE_VIEW_STATE };
+    u32                count       = 0;
+    XrView             views[2]    = { { .type = XR_TYPE_VIEW }, { .type = XR_TYPE_VIEW } };
+    ASSERT_EQ(xr.xrLocateViews(session, &info, &state, 2, &count, views), XR_SUCCESS);
+    EXPECT_TRUE(state.viewStateFlags & XR_VIEW_STATE_ORIENTATION_TRACKED_BIT);
+    const Quat q   = { views[0].pose.orientation.x, views[0].pose.orientation.y, views[0].pose.orientation.z, views[0].pose.orientation.w };
+    const Vec3 fwd = zm::rotate(q, { 0.0f, 0.0f, -1.0f });
+    EXPECT_NEAR(fwd.x, 1.0f, 1e-3f);
+    EXPECT_NEAR(fwd.z, 0.0f, 1e-3f);
+}
+
 //
 // Swapchains in headless mode
 //

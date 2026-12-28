@@ -32,6 +32,8 @@ b8           oxr_mouse_captured  ();                   // the mirror window hold
 void         oxr_set_lens_mask   (b8 on);              // views.lens_mask while running; sessions get XR_TYPE_EVENT_DATA_VISIBILITY_MASK_CHANGED_KHR
 void         oxr_set_mirror_view (SIM_MirrorView view);
 b8           oxr_mirror_present_due (u64& due_ns, u64 now_ns, u64 period_ns); // the mirror presents a frame at now_ns; due_ns: when the next one may, period_ns: the display's, 0 if unknown
+void         oxr_mirror_fit_rect (u32 window_width, u32 window_height, u32 target_width, u32 target_height, b8 scale_to_fit, i32& out_x, i32& out_y, u32& out_width, u32& out_height);
+u16          oxr_pose_udp_port   (); // bound UDP head-pose receiver port, 0 when disabled
 
 // The welcome overlay of the mirror window; the key is handled as if pressed in the window
 b8           oxr_welcome_key     (OS_Key key, b8 editing_text = false); // true when the overlay consumed it; editing_text: an ImGui text field has the keyboard

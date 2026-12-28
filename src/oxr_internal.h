@@ -1299,6 +1299,8 @@ struct OXR_Runtime
     u32                        queries_count = {};
     SIM_Sim*                   sim = {};
     OXR_InstanceHandle         live_instance;
+    OS_UdpSocket*              pose_udp = {};      // non-blocking head-pose UDP listener, null when disabled
+    Pose                       pose_udp_base = {}; // configured head start pose, added to incoming UDP offsets
     OS_Window*                 window = {};        // mirror window, null when headless
     u32                        window_x11_visual = {}; // the X visual it was made with for GLX, 0 for the driver's default
     b8                         window_closed = {};

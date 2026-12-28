@@ -842,6 +842,7 @@ static void put_header (REC_Out& out, const REC_Header& header)
     put_vec3(out, aim.pivot);
     put_f32(out, aim.hand_weight);
     put_vec3(out, aim.hand_direction);
+    put_f32(out, header.fov_vertical_degrees);
 }
 
 // The ranges sim_parse_config clamps to
@@ -1074,6 +1075,13 @@ static b8 get_header (u32 version, REC_In& in, REC_Header& out, REC_Layout& layo
     {
         return false;
     }
+
+    // Before format 8 views used one symmetric angle for both axes
+    out.fov_vertical_degrees = version >= 8 ? get_f32(in) : 0.0f;
+    if (!(zm::is_finite(out.fov_vertical_degrees) && (out.fov_vertical_degrees == 0.0f || (out.fov_vertical_degrees > 1.0f && out.fov_vertical_degrees < 179.0f))))
+    {
+        return false;
+    }
     return !in.failed && pose_valid(out.room_from_stage);
 }
 
@@ -1090,6 +1098,7 @@ static b8 read_header (u32 version, REC_In& in, REC_Header& out, REC_Layout& lay
     case 5:
     case 6:
     case 7:
+    case 8:
         return get_header(version, in, out, layout);
     default:
         return false;
@@ -1107,6 +1116,7 @@ static b8 read_state (u32 version, REC_In& in, const REC_Layout& layout, SIM_Fra
     case 5:
     case 6:
     case 7:
+    case 8:
         return get_state(in, version, layout, out);
     default:
         return false;
@@ -1388,6 +1398,7 @@ void rec_header_from_config (const SIM_Config& config, const SIM_Snapshot& initi
         .skeleton_change_period_ns = config.skeleton_change_period_ns,
         .environment_depth         = config.environment_depth,
         .hand_aim                  = config.hand_aim,
+        .fov_vertical_degrees      = config.fov_vertical_degrees,
     };
     cstr_copy(out_header.room, sizeof(out_header.room), config.room);
 }
@@ -1413,6 +1424,7 @@ void rec_apply_header (const REC_Header& header, SIM_Config& config)
     config.skeleton_change_period_ns = header.skeleton_change_period_ns;
     config.environment_depth         = header.environment_depth;
     config.hand_aim                  = header.hand_aim;
+    config.fov_vertical_degrees      = header.fov_vertical_degrees;
 }
 
 REC_Writer* rec_writer_create (const char* path, const REC_Header& header, const W_Store* store)

@@ -307,6 +307,158 @@ TEST(Sim, window_starts_maximized_unless_configured)
     EXPECT_EQ(config.window_width, 800u);
 }
 
+TEST(Sim, window_display_and_overlay_options_parse_from_json)
+{
+    SIM_Config config = {};
+    sim_default_config(config);
+    EXPECT_FALSE(config.window_borderless);
+    EXPECT_FALSE(config.window_topmost);
+    EXPECT_FALSE(config.window_click_through);
+    EXPECT_FALSE(config.window_scale_to_fit);
+    EXPECT_EQ(config.window_display, -1);
+    EXPECT_FALSE(config.window_has_position);
+
+    EXPECT_TRUE(sim_parse_config(config, R"({
+        "window": {
+            "width": 3840,
+            "height": 1080,
+            "maximized": false,
+            "borderless": true,
+            "topmost": true,
+            "click_through": true,
+            "scale_to_fit": true,
+            "display": 1,
+            "x": -89,
+            "y": -1080
+        }
+    })"));
+    EXPECT_EQ(config.window_width, 3840u);
+    EXPECT_EQ(config.window_height, 1080u);
+    EXPECT_FALSE(config.window_maximized);
+    EXPECT_TRUE(config.window_borderless);
+    EXPECT_TRUE(config.window_topmost);
+    EXPECT_TRUE(config.window_click_through);
+    EXPECT_TRUE(config.window_scale_to_fit);
+    EXPECT_EQ(config.window_display, 1);
+    EXPECT_TRUE(config.window_has_position);
+    EXPECT_EQ(config.window_x, -89);
+    EXPECT_EQ(config.window_y, -1080);
+}
+
+TEST(Sim, pose_udp_config_and_env_parse)
+{
+    SIM_Config config = {};
+    sim_default_config(config);
+    EXPECT_FALSE(config.pose_udp_enabled);
+    EXPECT_STREQ(config.pose_udp_address, "127.0.0.1");
+    EXPECT_EQ(config.pose_udp_port, 4242u);
+    EXPECT_EQ(config.pose_udp_format, SIM_UdpPoseFormat::Auto);
+
+    EXPECT_TRUE(sim_parse_config(config, R"({
+        "pose_udp": {
+            "enabled": true,
+            "address": "127.0.0.1",
+            "port": 4243,
+            "format": "opentrack"
+        }
+    })"));
+    EXPECT_TRUE(config.pose_udp_enabled);
+    EXPECT_EQ(config.pose_udp_port, 4243u);
+    EXPECT_EQ(config.pose_udp_format, SIM_UdpPoseFormat::OpenTrack);
+
+    EXPECT_TRUE(sim_parse_config(config, R"({ "pose_udp": { "format": "pose" } })"));
+    EXPECT_EQ(config.pose_udp_format, SIM_UdpPoseFormat::Pose);
+
+    os_set_env("PUPPETXR_POSE_UDP", "0");
+    os_set_env("PUPPETXR_POSE_UDP_PORT", "5555");
+    os_set_env("PUPPETXR_POSE_UDP_ADDRESS", "0.0.0.0");
+    sim_apply_env(config);
+    os_unset_env("PUPPETXR_POSE_UDP");
+    os_unset_env("PUPPETXR_POSE_UDP_PORT");
+    os_unset_env("PUPPETXR_POSE_UDP_ADDRESS");
+    EXPECT_FALSE(config.pose_udp_enabled);
+    EXPECT_EQ(config.pose_udp_port, 5555u);
+    EXPECT_STREQ(config.pose_udp_address, "0.0.0.0");
+}
+
+TEST(Sim, parse_udp_pose_opentrack_axes_and_translation)
+{
+    const Pose base = { .position = { 0.0f, 1.6f, 0.0f }, .orientation = zm::QUAT_IDENTITY };
+    Pose       out  = {};
+
+    // Zero packet equals base pose
+    const f64 zero[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+    ASSERT_TRUE(sim_parse_udp_pose((const u8*)zero, sizeof(zero), SIM_UdpPoseFormat::Auto, base, out));
+    EXPECT_TRUE(zm::equal(out, base));
+
+    // +90 deg OpenTrack yaw (turn right): -Z forward rotates to +X right
+    const f64 yaw_right[6] = { 10.0, 20.0, -30.0, 90.0, 0.0, 0.0 };
+    ASSERT_TRUE(sim_parse_udp_pose((const u8*)yaw_right, sizeof(yaw_right), SIM_UdpPoseFormat::OpenTrack, base, out));
+    EXPECT_NEAR(out.position.x, 0.1f, 1e-5f);
+    EXPECT_NEAR(out.position.y, 1.8f, 1e-5f);
+    EXPECT_NEAR(out.position.z, -0.3f, 1e-5f);
+    const Vec3 fwd_right = zm::rotate(out.orientation, { 0.0f, 0.0f, -1.0f });
+    EXPECT_NEAR(fwd_right.x, 1.0f, 1e-4f);
+    EXPECT_NEAR(fwd_right.y, 0.0f, 1e-4f);
+    EXPECT_NEAR(fwd_right.z, 0.0f, 1e-4f);
+
+    // +45 deg OpenTrack pitch (look up): -Z forward tilts toward +Y up
+    const f64 pitch_up[6] = { 0.0, 0.0, 0.0, 0.0, 45.0, 0.0 };
+    ASSERT_TRUE(sim_parse_udp_pose((const u8*)pitch_up, sizeof(pitch_up), SIM_UdpPoseFormat::OpenTrack, base, out));
+    const Vec3 fwd_up = zm::rotate(out.orientation, { 0.0f, 0.0f, -1.0f });
+    EXPECT_NEAR(fwd_up.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(fwd_up.y, zm::sin(45.0f * zm::DEG_TO_RAD), 1e-4f);
+    EXPECT_NEAR(fwd_up.z, -zm::cos(45.0f * zm::DEG_TO_RAD), 1e-4f);
+
+    // +45 deg OpenTrack roll (tilt left CCW): +X right tilts toward +Y up
+    const f64 roll_ccw[6] = { 0.0, 0.0, 0.0, 0.0, 0.0, 45.0 };
+    ASSERT_TRUE(sim_parse_udp_pose((const u8*)roll_ccw, sizeof(roll_ccw), SIM_UdpPoseFormat::OpenTrack, base, out));
+    const Vec3 right_ccw = zm::rotate(out.orientation, { 1.0f, 0.0f, 0.0f });
+    EXPECT_NEAR(right_ccw.x, zm::cos(45.0f * zm::DEG_TO_RAD), 1e-4f);
+    EXPECT_NEAR(right_ccw.y, zm::sin(45.0f * zm::DEG_TO_RAD), 1e-4f);
+    EXPECT_NEAR(right_ccw.z, 0.0f, 1e-4f);
+
+    // Rejects NaN and wrong format/size
+    const f64 nan_pkt[6] = { 0.0, 0.0, 0.0, (f64)NAN, 0.0, 0.0 };
+    EXPECT_FALSE(sim_parse_udp_pose((const u8*)nan_pkt, sizeof(nan_pkt), SIM_UdpPoseFormat::Auto, base, out));
+    EXPECT_FALSE(sim_parse_udp_pose((const u8*)zero, sizeof(zero), SIM_UdpPoseFormat::Pose, base, out));
+    EXPECT_FALSE(sim_parse_udp_pose((const u8*)zero, 12, SIM_UdpPoseFormat::Auto, base, out));
+}
+
+TEST(Sim, parse_udp_pose_quaternion_packet)
+{
+    const Pose base = { .position = { 0.0f, 1.6f, 0.0f }, .orientation = zm::QUAT_IDENTITY };
+    const Quat q    = zm::quat_from_axis_angle({ 0.0f, 1.0f, 0.0f }, -90.0f * zm::DEG_TO_RAD);
+    struct
+    {
+        u32 magic;
+        f32 pos[3];
+        f32 quat[4];
+    } packet = {
+        .magic = SIM_UDP_POSE_MAGIC,
+        .pos   = { 0.25f, -0.1f, 0.05f },
+        .quat  = { q.x, q.y, q.z, q.w },
+    };
+    Pose out = {};
+    ASSERT_TRUE(sim_parse_udp_pose((const u8*)&packet, sizeof(packet), SIM_UdpPoseFormat::Auto, base, out));
+    EXPECT_NEAR(out.position.x, 0.25f, 1e-5f);
+    EXPECT_NEAR(out.position.y, 1.5f, 1e-5f);
+    EXPECT_NEAR(out.position.z, 0.05f, 1e-5f);
+    const Vec3 fwd = zm::rotate(out.orientation, { 0.0f, 0.0f, -1.0f });
+    EXPECT_NEAR(fwd.x, 1.0f, 1e-4f);
+
+    // OpenTrack-only mode rejects PXRP packets; bad magic or zero quat rejected
+    EXPECT_FALSE(sim_parse_udp_pose((const u8*)&packet, sizeof(packet), SIM_UdpPoseFormat::OpenTrack, base, out));
+    packet.magic = 0x12345678u;
+    EXPECT_FALSE(sim_parse_udp_pose((const u8*)&packet, sizeof(packet), SIM_UdpPoseFormat::Pose, base, out));
+    packet.magic   = SIM_UDP_POSE_MAGIC;
+    packet.quat[0] = 0.0f;
+    packet.quat[1] = 0.0f;
+    packet.quat[2] = 0.0f;
+    packet.quat[3] = 0.0f;
+    EXPECT_FALSE(sim_parse_udp_pose((const u8*)&packet, sizeof(packet), SIM_UdpPoseFormat::Pose, base, out));
+}
+
 TEST(Sim, welcome_can_be_switched_off_by_config_and_environment)
 {
     SIM_Config config = {};
@@ -595,6 +747,33 @@ TEST(Sim, views_are_offset_by_ipd)
     EXPECT_GT(fov_left.angle_up, 0.0f);
     EXPECT_LT(fov_left.angle_down, 0.0f);
     EXPECT_EQ(sim_view_count(sim), 2u);
+}
+
+TEST(Sim, views_support_independent_vertical_fov)
+{
+    SIM_Config config = {};
+    sim_default_config(config);
+    EXPECT_FLOAT_EQ(config.fov_vertical_degrees, 0.0f);
+
+    EXPECT_TRUE(sim_parse_config(config, R"({ "views": { "fov_degrees": 60, "fov_vertical_degrees": 36 } })"));
+    EXPECT_FLOAT_EQ(config.fov_degrees, 60.0f);
+    EXPECT_FLOAT_EQ(config.fov_vertical_degrees, 36.0f);
+
+    SIM_Sim* sim = sim_create(config);
+    defer { sim_destroy(sim); };
+    Pose eye = {};
+    Fov  fov = {};
+    sim_get_view(sim, 0, eye, fov);
+    EXPECT_NEAR(fov.angle_left, -30.0f * zm::DEG_TO_RAD, 1e-5f);
+    EXPECT_NEAR(fov.angle_right, 30.0f * zm::DEG_TO_RAD, 1e-5f);
+    EXPECT_NEAR(fov.angle_up, 18.0f * zm::DEG_TO_RAD, 1e-5f);
+    EXPECT_NEAR(fov.angle_down, -18.0f * zm::DEG_TO_RAD, 1e-5f);
+
+    // Invalid vertical FOV leaves the current value untouched; 0 restores square FOV
+    EXPECT_TRUE(sim_parse_config(config, R"({ "views": { "fov_vertical_degrees": 180 } })"));
+    EXPECT_FLOAT_EQ(config.fov_vertical_degrees, 36.0f);
+    EXPECT_TRUE(sim_parse_config(config, R"({ "views": { "fov_vertical_degrees": 0 } })"));
+    EXPECT_FLOAT_EQ(config.fov_vertical_degrees, 0.0f);
 }
 
 static void tap (SIM_Sim* sim, OS_Key key)

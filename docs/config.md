@@ -12,9 +12,9 @@ unknown keys are ignored with a warning only for bad values.
     "headless": false,
     "show_ui": false,
     "show_welcome": true,
-    "window": { "width": 1280, "height": 720, "maximized": true },
+    "window": { "width": 1280, "height": 720, "maximized": true, "borderless": false, "topmost": false, "click_through": false, "scale_to_fit": false, "display": -1 },
     "clock": { "mode": "realtime", "refresh_rate_hz": 90, "refresh_rates": [ 72, 80, 90, 120 ] },
-    "views": { "width": 1680, "height": 1760, "fov_degrees": 90, "ipd": 0.064, "mask_radius": 1.25, "mirror": "left" },
+    "views": { "width": 1680, "height": 1760, "fov_degrees": 90, "fov_vertical_degrees": 0, "ipd": 0.064, "mask_radius": 1.25, "mirror": "left" },
     "stage": { "width": 2, "depth": 2 },
     "hands": { "tracking_fov_degrees": 120 },
     "body": { "height": 1.75 },
@@ -79,14 +79,15 @@ unknown keys are ignored with a warning only for bad values.
 | `trace` | the OpenXR API trace: `true` or `"*"` logs every xr* call with its arguments, result and outputs, a string of comma-separated names with `*` wildcards (`"xrDiscover*,*Space*"`) only those (default off; docs/openxr.md, API trace). `PUPPETXR_TRACE=1` or `PUPPETXR_TRACE=<names>`, `0` off |
 | `show_ui` | whether the ImGui panels start visible (default hidden); `controls.ui` (the key left of 1) toggles them at any time |
 | `show_welcome` | whether the welcome overlay (controls and where to get help) shows at start until dismissed with Enter (default true); `false` for development. F1 opens it at any time |
-| `window` | mirror window: `maximized` (default true) starts it maximized where the video driver can (not offscreen); `width` and `height` are its size otherwise and when restored. The window shows the eye image downscaled to fit, never upscaled |
+| `window` | mirror window: `maximized` (default true) starts it maximized where the video driver can (not offscreen); `width` and `height` are its size otherwise and when restored; `borderless` (default false) removes the title bar and frame; `topmost` (default false) keeps the window above normal windows; `click_through` (default false) lets mouse and keyboard input pass through without taking focus, disables mouse capture and hides the welcome overlay; `scale_to_fit` (default false) allows upscaling the composite target to fill the window while keeping aspect ratio (useful for side-by-side stereo displays when rendering below native display resolution); `display` (default -1, system choice) selects a 0-based monitor index (on Windows/Wine via `EnumDisplayMonitors`, on macOS via `NSScreen.screens`); `x` and `y` place the window at explicit virtual desktop coordinates |
 | `clock.mode` | `realtime` samples the OS clock once per `xrWaitFrame`; `fixed_step` advances by one display period per frame (replay, CI) |
 | `clock.refresh_rate_hz` | simulated display refresh rate; the display period reported to apps is its inverse. Default 90 like Quest 3 |
 | `clock.refresh_rates` | the other rates an app may request with `XR_FB_display_refresh_rate`, up to 8 in 1..1000 Hz; `refresh_rate_hz` is always one of them. Default `[72, 80, 90, 120]` like Quest 3 |
 | `views.width`, `views.height` | per-eye render resolution recommended to the app. Apps cannot change resolution at runtime, so it is fixed for the run. Default 1680x1760 like Quest 3 |
 | `views.mirror` | `left`, `right` or `both`: which eye the mirror window shows; views are downscaled to fit the window but never upscaled. Default `left` |
 | `controller` | simulated controllers: `meta_touch_plus` (default, Quest 3), `meta_touch_pro` (Quest Pro), `oculus_touch` or `khr_simple`; also selectable in the UI, fixed while recording or replaying |
-| `views.fov_degrees` | full angle per eye on both axes; poses are offset by half `ipd` from the head |
+| `views.fov_degrees` | full horizontal angle per eye, and vertical angle when `views.fov_vertical_degrees` is 0; poses are offset by half `ipd` from the head |
+| `views.fov_vertical_degrees` | full vertical angle per eye in `(1, 179)` degrees for non-square displays (for example 16:9 side-by-side XR glasses); 0 (default) matches `views.fov_degrees` |
 | `views.mask_radius` | size of the lens mask (`views.lens_mask`) for `XR_KHR_visibility_mask`: an ellipse of this many half-extents of the view around its center cuts the corners; default 1.25, 0 (or 1.41 and more) means no mask. The composite (mirror window and screenshots) is black outside it, as the wearer sees it (docs/compositor.md) |
 | `views.lens_mask` | the lens mask on (default off, so the whole view shows): black outside `mask_radius` in the mirror window and screenshots, and the hidden area apps get from `XR_KHR_visibility_mask`. The Display section switches it while running, and apps get `XrEventDataVisibilityMaskChangedKHR` for both views; `PUPPETXR_LENS_MASK=0\|1`, `puppetxrctl lens mask on\|off` |
 | `devices.*.orientation` | quaternion `[x, y, z, w]`, normalized on load. The hands default to 60 degrees about X, the handle raised, which makes the aim pose (60 degrees below the grip, where OVRPlugin's controller pose points and Meta's samples aim) level and forward |
@@ -112,6 +113,7 @@ unknown keys are ignored with a warning only for bad values.
 | `gestures.paths` | up to 8 gesture files or directories of `.json` gestures loaded after the built-ins, a file of a built-in's name replacing it (`docs/hand-motion.md`, Loading); `PUPPETXR_GESTURE_PATH` adds more, `:` apart (`;` on Windows) |
 | `room` | the simulated room (`docs/world.md`): a directory name in the rooms dir (default `living_room`, so apps that need a room such as Meta's MRUK samples find one), or `none`. A room that is not found logs an error and runs without one. Also selectable in the UI and the control API, fixed while recording or replaying; a replay uses the recording's room |
 | `control` | `{ "enabled": false, "port": 0, "address": "127.0.0.1", "paused": false }`: the control server for `puppetxrctl` (`docs/control-cli.md`); port 0 picks a free one, any address but 127.0.0.1 exposes the simulator to that network |
+| `pose_udp` | `{ "enabled": false, "port": 4242, "address": "127.0.0.1", "format": "auto" }`: non-blocking UDP head-pose receiver polled once per `xrWaitFrame` without enabling the control server's per-frame GPU snapshot readback; drains queued datagrams and applies the newest valid pose relative to `devices.head`. Formats: `opentrack` (48-byte little-endian `double[6]`: `tx, ty, tz` in cm and `yaw, pitch, roll` in degrees), `pose` (32-byte little-endian `u32` magic `0x50585250` `"PXRP"`, `f32[3]` metres offset, `f32[4]` OpenXR quaternion `[x, y, z, w]`), or `auto` (accepts both). Ignored during replay |
 | `disabled_extensions` | extension names never offered by `xrEnumerateInstanceExtensionProperties` and refused by `xrCreateInstance` (`XR_ERROR_EXTENSION_NOT_PRESENT`), to test how an app copes without them; unknown names are logged and ignored. The C API's `set_disabled_extensions` adds to the list |
 | `graphics` | the graphics APIs apps may use, one name or a list of `vulkan`, `opengl`, `opengles`, `d3d11`, `d3d12`, `metal` (default: all). Only their binding extensions are offered (`XR_KHR_vulkan_enable(2)` and the Vulkan-only `XR_FB_swapchain_update_state_vulkan`, `XR_META_vulkan_swapchain_create_info`; `XR_KHR_opengl_enable`; `XR_KHR_opengl_es_enable`; `XR_MNDX_egl_enable` for either GL; `XR_KHR_D3D11_enable`; `XR_KHR_D3D12_enable`), so an engine that picks its API from the offered extensions runs the forced one. Unknown names are logged and ignored; a list of only unknown names restricts nothing. The forced set is logged at `xrCreateInstance` |
 | `origin_offset`, `origin_seed` | where the stage origin lies in the room: `"none"` (default), `"per_run"` or `{ "yaw_degrees", "position": [x, z] }` (`docs/anchors.md`) |
@@ -129,6 +131,7 @@ Environment overrides: `PUPPETXR_TRACE=1|<names>`, `PUPPETXR_DEVICE=<preset>` (w
 `PUPPETXR_REPLAY=<path>`, `PUPPETXR_REPLAY_EXIT=0`, `PUPPETXR_SCREENSHOT_DIR=<dir>`, `PUPPETXR_SCREENSHOT_AT=<frame>`,
 `PUPPETXR_EXIT_AT=<frame>`, `PUPPETXR_ROOM=<name|none>`, `PUPPETXR_ROOMS_DIR=<dir>`, `PUPPETXR_CONTROL=1`,
 `PUPPETXR_CONTROL_PORT=<port>`, `PUPPETXR_CONTROL_ADDRESS=<ip>`, `PUPPETXR_CONTROL_PAUSED=1`,
+`PUPPETXR_POSE_UDP=0|1`, `PUPPETXR_POSE_UDP_PORT=<port>`, `PUPPETXR_POSE_UDP_ADDRESS=<ip>`,
 `PUPPETXR_DISABLE_EXTENSIONS=<name>,<name>` (replaces `disabled_extensions`), `PUPPETXR_GRAPHICS=<api>,<api>` (replaces `graphics`),
 `PUPPETXR_ORIGIN_OFFSET=none|per_run|<yaw>,<x>,<z>`, `PUPPETXR_ORIGIN_SEED=<n>`, `PUPPETXR_DRIFT_RATE=<yaw degrees/s>,<x>,<y>,<z m/s>`, `PUPPETXR_GESTURE_PATH=<dir>[:<dir>...]`, `PUPPETXR_HAND_TRACKING_FOV=<degrees>`, `PUPPETXR_SKELETON_CHANGE_PERIOD_MS=<ms>`, `PUPPETXR_PROPS=<JSON array of props>`, `PUPPETXR_KEYBOARD_TRACKING=0|1`, `PUPPETXR_ENVIRONMENT_DEPTH=quest3|eyes`, `PUPPETXR_ENVIRONMENT_RAYCAST=depth|mesh`, `PUPPETXR_ANCHORS_DIR=<dir>`,
 `PUPPETXR_CLOUD_DIR=<dir>`, `PUPPETXR_APP_ID=<id>`, `PUPPETXR_USER_ID=<n>`, `PUPPETXR_CONFIG=<path>`, `PUPPETXR_LOG_FILE=<path>` (append every runtime

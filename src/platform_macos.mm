@@ -295,6 +295,9 @@ struct CocoaWindow
     PUPPETXRWindowDelegate* delegate;
     CAMetalLayer*           layer;
     b8                      maximize_when_shown;
+    b8                      borderless;
+    b8                      topmost;
+    b8                      click_through;
     b8                      last_valid;
     f32                     last_x;  // points
     f32                     last_y;
@@ -837,13 +840,34 @@ static b8 cocoa_create_window (OS_Window* window, const OS_WindowDesc& desc)
 {
     @autoreleasepool
     {
-        CocoaWindow* data = (CocoaWindow*)os_memory_alloc(sizeof(CocoaWindow));
-        window->data      = data;
-        const NSRect content = NSMakeRect(0.0, 0.0, (CGFloat)(desc.width ? desc.width : 1), (CGFloat)(desc.height ? desc.height : 1));
-        data->window         = [[PUPPETXRWindow alloc] initWithContentRect:content styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+        CocoaWindow* data   = (CocoaWindow*)os_memory_alloc(sizeof(CocoaWindow));
+        window->data        = data;
+        data->borderless    = desc.options.borderless;
+        data->topmost       = desc.options.topmost;
+        data->click_through = desc.options.click_through;
+        NSArray<NSScreen*>* screens = [NSScreen screens];
+        NSScreen*           target  = desc.options.display >= 0 && (NSUInteger)desc.options.display < screens.count ? screens[(NSUInteger)desc.options.display] : nil;
+        CGFloat             width   = (CGFloat)(desc.width ? desc.width : 1);
+        CGFloat             height  = (CGFloat)(desc.height ? desc.height : 1);
+        if (target && data->borderless && (desc.width == 0 || desc.height == 0))
+        {
+            width  = target.frame.size.width;
+            height = target.frame.size.height;
+        }
+        const NSRect            content = NSMakeRect(0.0, 0.0, width, height);
+        const NSWindowStyleMask mask    = data->borderless ? NSWindowStyleMaskBorderless : (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable);
+        data->window                    = [[PUPPETXRWindow alloc] initWithContentRect:content styleMask:mask backing:NSBackingStoreBuffered defer:NO];
         data->window.releasedWhenClosed      = NO;
         data->window.acceptsMouseMovedEvents = YES;
         data->window.title                   = [NSString stringWithUTF8String:desc.title];
+        if (data->topmost)
+        {
+            data->window.level = NSFloatingWindowLevel;
+        }
+        if (data->click_through)
+        {
+            data->window.ignoresMouseEvents = YES;
+        }
         data->view                           = [[PUPPETXRView alloc] initWithFrame:content];
         data->view->os_window                = window;
         NSTrackingArea* tracking             = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect owner:data->view userInfo:nil];
@@ -854,7 +878,18 @@ static b8 cocoa_create_window (OS_Window* window, const OS_WindowDesc& desc)
         data->delegate            = [[PUPPETXRWindowDelegate alloc] init];
         data->delegate->os_window = window;
         data->window.delegate     = data->delegate;
-        [data->window center];
+        if (desc.options.has_position)
+        {
+            [data->window setFrameOrigin:NSMakePoint((CGFloat)desc.options.x, (CGFloat)desc.options.y)];
+        }
+        else if (target)
+        {
+            [data->window setFrameOrigin:target.frame.origin];
+        }
+        else
+        {
+            [data->window center];
+        }
         window->hidden = true;
         cocoa_queue_size(window);
         if (!desc.hidden)
@@ -963,7 +998,7 @@ static void cocoa_zoom (CocoaWindow* data)
     NSScreen* screen = data->window.screen ? data->window.screen : [NSScreen mainScreen];
     if (screen)
     {
-        [data->window setFrame:screen.visibleFrame display:YES animate:NO];
+        [data->window setFrame:(data->borderless ? screen.frame : screen.visibleFrame) display:YES animate:NO];
     }
 }
 
@@ -990,7 +1025,14 @@ static b8 cocoa_maximized (OS_Window* window)
 static void cocoa_show (OS_Window* window)
 {
     CocoaWindow* data = cocoa_data(window);
-    [data->window makeKeyAndOrderFront:nil];
+    if (data->click_through)
+    {
+        [data->window orderFrontRegardless];
+    }
+    else
+    {
+        [data->window makeKeyAndOrderFront:nil];
+    }
     if (data->maximize_when_shown)
     {
         data->maximize_when_shown = false;

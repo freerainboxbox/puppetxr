@@ -37,12 +37,13 @@ struct OS_Window
 
 struct OS_WindowDesc
 {
-    const char* title;
-    u32         width;      // points
-    u32         height;
-    b8          vulkan;
-    u32         x11_visual; // 0 for the default
-    b8          hidden;
+    const char*      title;
+    u32              width;      // points (pixels when borderless on a display)
+    u32              height;
+    b8               vulkan;
+    u32              x11_visual; // 0 for the default
+    b8               hidden;
+    OS_WindowOptions options;
 };
 
 // One table per driver. Every entry runs on the video thread; a null entry is a feature the

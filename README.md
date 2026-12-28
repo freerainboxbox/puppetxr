@@ -55,7 +55,7 @@ Agents working on this repository: read `AGENTS.md`.
 - Works from editors' play modes: PuppetXR's window comes in front with Unreal's VR Preview and
   goes when it stops
 - 109 extensions, list in `docs/extensions.md`
-- ImGui panels in the mirror window for devices, inputs, clock, room, recording and performance (frame rate and a frame time graph)
+- ImGui panels in the mirror window for devices, inputs, clock, room, recording and performance (frame rate and a frame time graph); optional borderless, click-through, display-targeted side-by-side stereo output with non-square FOV and UDP head-pose input (`docs/config.md`)
 - An OpenXR API trace of every call with its arguments and results (`PUPPETXR_TRACE`)
 - A C API (`src/puppetxr.h`) for tests and tools
 - A motion recorder (`puppetxr_recorder`) that writes tracked hands as an app sees them into JSON

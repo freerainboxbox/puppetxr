@@ -25,6 +25,12 @@ struct OS_Socket
     u16    port;
 };
 
+struct OS_UdpSocket
+{
+    SOCKET fd;
+    u16    port;
+};
+
 struct OS_LockFile
 {
     HANDLE handle;
@@ -1426,6 +1432,80 @@ void os_socket_close (OS_Socket* socket)
     }
 }
 
+OS_UdpSocket* os_udp_bind (const char* address, u16 port)
+{
+    sockaddr_in addr = {};
+    if (!socket_address(address, port, addr))
+    {
+        LOG_ERROR("Invalid UDP address %s", address ? address : "(null)");
+        return nullptr;
+    }
+    if (!winsock_start())
+    {
+        return nullptr;
+    }
+    const SOCKET fd = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    if (fd == INVALID_SOCKET)
+    {
+        WSACleanup();
+        return nullptr;
+    }
+    u_long non_blocking = 1;
+    ioctlsocket(fd, OS_FIONBIO, &non_blocking);
+    if (bind(fd, (sockaddr*)&addr, sizeof(addr)) != 0)
+    {
+        LOG_ERROR("Cannot bind UDP %s:%u: error %d", address, (u32)port, WSAGetLastError());
+        socket_discard(fd);
+        return nullptr;
+    }
+    OS_UdpSocket* udp    = (OS_UdpSocket*)os_memory_alloc(sizeof(OS_UdpSocket));
+    sockaddr_in   bound  = {};
+    int           length = sizeof(bound);
+    udp->fd              = fd;
+    udp->port            = getsockname(fd, (sockaddr*)&bound, &length) == 0 ? ntohs(bound.sin_port) : 0;
+    return udp;
+}
+
+u16 os_udp_port (const OS_UdpSocket* socket)
+{
+    return socket ? socket->port : 0;
+}
+
+b8 os_udp_send (const OS_UdpSocket* socket, const char* address, u16 port, const void* data, usize size)
+{
+    sockaddr_in addr = {};
+    if (!socket || !data || size == 0 || size > 65507 || !socket_address(address, port, addr))
+    {
+        return false;
+    }
+    const int sent = sendto(socket->fd, (const char*)data, (int)size, 0, (const sockaddr*)&addr, (int)sizeof(addr));
+    return sent == (int)size;
+}
+
+i32 os_udp_receive (const OS_UdpSocket* socket, void* data, usize capacity)
+{
+    if (!socket || !data || capacity == 0)
+    {
+        return -1;
+    }
+    const int chunk    = capacity > 65536 ? 65536 : (int)capacity;
+    const int received = recvfrom(socket->fd, (char*)data, chunk, 0, nullptr, nullptr);
+    if (received == SOCKET_ERROR)
+    {
+        return socket_would_block() ? 0 : -1;
+    }
+    return (i32)received;
+}
+
+void os_udp_close (OS_UdpSocket* socket)
+{
+    if (socket)
+    {
+        socket_discard(socket->fd);
+        os_memory_release(socket);
+    }
+}
+
 // The holder keeps an exclusive byte range lock past the end of the file, which readers never
 // touch and Windows drops when the holding process ends. The holder's handle has read access
 // only, so plain readers that share nothing but reading can still open the file.
@@ -1583,6 +1663,11 @@ struct Win32Window
     HWND    hwnd;
     HDC     dc;
     b8      maximize_when_shown;
+    b8      borderless;
+    b8      topmost;
+    b8      click_through;
+    b8      has_target_rect;
+    RECT    target_rect;
     b8      tracking;      // TrackMouseEvent asked for the leave
     b8      last_valid;
     f32     last_x;        // points
@@ -1592,6 +1677,14 @@ struct Win32Window
     u32     buttons_down;
     HICON   icon_big;      // set with WM_SETICON, which leaves destroying them to us
     HICON   icon_small;
+};
+
+struct Win32DisplaySearch
+{
+    i32  wanted;
+    i32  index;
+    b8   found;
+    RECT rect;
 };
 
 // IMM32 is loaded at runtime and pinned: user32 calls it for every new window without holding it,
@@ -1947,6 +2040,18 @@ static LRESULT CALLBACK win_procedure (HWND hwnd, UINT message, WPARAM wparam, L
             return TRUE;
         }
         break;
+    case WM_MOUSEACTIVATE:
+        if (data->click_through)
+        {
+            return MA_NOACTIVATE;
+        }
+        break;
+    case WM_NCHITTEST:
+        if (data->click_through)
+        {
+            return HTTRANSPARENT;
+        }
+        break;
     case WM_ERASEBKGND:
         return 1;
     default:
@@ -2006,17 +2111,97 @@ static void win_quit ()
     os_win.window_class = 0;
 }
 
+static BOOL CALLBACK win_monitor_enum (HMONITOR monitor, HDC dc, LPRECT rect, LPARAM user)
+{
+    UNUSED(dc);
+    UNUSED(rect);
+    Win32DisplaySearch* search = (Win32DisplaySearch*)user;
+    MONITORINFOEXW      info   = {};
+    info.cbSize                = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info))
+    {
+        return TRUE;
+    }
+    char name[64] = {};
+    os_win_from_wide(info.szDevice, name, sizeof(name));
+    LOG_DEBUG("Display %d: %s (%ld,%ld)-(%ld,%ld) %ldx%ld", search->index, name, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom, info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+    if (search->index == search->wanted)
+    {
+        search->rect  = info.rcMonitor;
+        search->found = true;
+        LOG_INFO("Placing mirror window on display %d (%s: %ld,%ld %ldx%ld)", search->index, name, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+    }
+    search->index++;
+    return TRUE;
+}
+
+static b8 win_find_display_rect (i32 display, RECT& out_rect)
+{
+    if (display < 0)
+    {
+        return false;
+    }
+    Win32DisplaySearch search = { .wanted = display };
+    EnumDisplayMonitors(nullptr, nullptr, win_monitor_enum, (LPARAM)&search);
+    if (!search.found)
+    {
+        LOG_WARNING("Display %d not found (%d display(s) available)", display, search.index);
+        return false;
+    }
+    out_rect = search.rect;
+    return true;
+}
+
 static b8 win_create_window (OS_Window* window, const OS_WindowDesc& desc)
 {
-    Win32Window* data = (Win32Window*)os_memory_alloc(sizeof(Win32Window));
-    window->data      = data;
+    Win32Window* data   = (Win32Window*)os_memory_alloc(sizeof(Win32Window));
+    window->data        = data;
+    data->borderless    = desc.options.borderless;
+    data->topmost       = desc.options.topmost;
+    data->click_through = desc.options.click_through;
     wchar_t title[256];
     if (!os_win_to_wide(desc.title, title, ARRAY_SIZE(title)))
     {
         title[0] = 0;
     }
-    const DWORD style = WS_OVERLAPPEDWINDOW;
-    data->hwnd        = CreateWindowExW(0, WIN_CLASS_NAME, title, style, CW_USEDEFAULT, CW_USEDEFAULT, (i32)desc.width, (i32)desc.height, nullptr, nullptr, os_win.module, window);
+    const DWORD style    = data->borderless ? (DWORD)WS_POPUP : (DWORD)WS_OVERLAPPEDWINDOW;
+    DWORD       ex_style = 0;
+    if (data->topmost)
+    {
+        ex_style |= WS_EX_TOPMOST;
+    }
+    if (data->click_through)
+    {
+        ex_style |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+    }
+
+    RECT monitor_rect = {};
+    const b8 has_display = win_find_display_rect(desc.options.display, monitor_rect);
+    if (has_display)
+    {
+        data->has_target_rect = true;
+        data->target_rect     = monitor_rect;
+    }
+    const b8 has_pos = desc.options.has_position || has_display;
+    const i32 pos_x  = desc.options.has_position ? desc.options.x : (has_display ? (i32)monitor_rect.left : CW_USEDEFAULT);
+    const i32 pos_y  = desc.options.has_position ? desc.options.y : (has_display ? (i32)monitor_rect.top : CW_USEDEFAULT);
+    i32       init_w = (i32)desc.width;
+    i32       init_h = (i32)desc.height;
+    if (has_display && data->borderless && (desc.width == 0 || desc.height == 0))
+    {
+        init_w = (i32)(monitor_rect.right - monitor_rect.left);
+        init_h = (i32)(monitor_rect.bottom - monitor_rect.top);
+    }
+    if (init_w <= 0)
+    {
+        init_w = 1280;
+    }
+    if (init_h <= 0)
+    {
+        init_h = 720;
+    }
+
+    data->hwnd = CreateWindowExW(ex_style, WIN_CLASS_NAME, title, style, pos_x, pos_y, init_w, init_h, nullptr, nullptr, os_win.module, window);
     if (!data->hwnd)
     {
         LOG_ERROR("CreateWindowExW failed: error %lu", GetLastError());
@@ -2024,11 +2209,12 @@ static b8 win_create_window (OS_Window* window, const OS_WindowDesc& desc)
         window->data = nullptr;
         return false;
     }
-    // The client area gets the size, in points, at the window's scale
+    // The client area gets the size, in points (or exact pixels when borderless), at the window's scale
     window->density = win_density(data->hwnd);
-    RECT frame      = { 0, 0, (LONG)((f32)desc.width * window->density + 0.5f), (LONG)((f32)desc.height * window->density + 0.5f) };
-    AdjustWindowRectEx(&frame, style, FALSE, 0);
-    SetWindowPos(data->hwnd, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT frame      = { 0, 0, data->borderless ? (LONG)init_w : (LONG)((f32)init_w * window->density + 0.5f), data->borderless ? (LONG)init_h : (LONG)((f32)init_h * window->density + 0.5f) };
+    AdjustWindowRectEx(&frame, style, FALSE, ex_style);
+    const UINT flags = (UINT)((has_pos ? 0 : SWP_NOMOVE) | (data->topmost ? 0 : SWP_NOZORDER) | SWP_NOACTIVATE);
+    SetWindowPos(data->hwnd, data->topmost ? HWND_TOPMOST : nullptr, has_pos ? pos_x : 0, has_pos ? pos_y : 0, frame.right - frame.left, frame.bottom - frame.top, flags);
     data->dc = GetDC(data->hwnd);
     win_queue_size(window);
     window->hidden = true;
@@ -2131,9 +2317,38 @@ static void win_set_relative_mouse (OS_Window* window, b8 relative)
     }
 }
 
+static void win_fill_monitor (OS_Window* window)
+{
+    Win32Window* data = win_data(window);
+    RECT         rect = data->target_rect;
+    if (!data->has_target_rect)
+    {
+        MONITORINFO info = {};
+        info.cbSize      = sizeof(info);
+        if (!GetMonitorInfoW(MonitorFromWindow(data->hwnd, MONITOR_DEFAULTTONEAREST), &info))
+        {
+            return;
+        }
+        rect = info.rcMonitor;
+    }
+    const UINT flags = (UINT)((data->topmost ? 0 : SWP_NOZORDER) | SWP_NOACTIVATE);
+    SetWindowPos(data->hwnd, data->topmost ? HWND_TOPMOST : nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, flags);
+}
+
 static b8 win_maximize (OS_Window* window)
 {
     Win32Window* data = win_data(window);
+    if (data->borderless)
+    {
+        if (!IsWindowVisible(data->hwnd))
+        {
+            data->maximize_when_shown = true;
+            return true;
+        }
+        win_fill_monitor(window);
+        win_queue_size(window);
+        return true;
+    }
     if (!IsWindowVisible(data->hwnd))
     {
         data->maximize_when_shown = true;
@@ -2151,6 +2366,37 @@ static b8 win_maximized (OS_Window* window)
 static void win_show (OS_Window* window)
 {
     Win32Window* data = win_data(window);
+    if (data->borderless)
+    {
+        if (data->maximize_when_shown)
+        {
+            data->maximize_when_shown = false;
+            win_fill_monitor(window);
+        }
+        ShowWindow(data->hwnd, data->click_through ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (data->topmost)
+        {
+            SetWindowPos(data->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (!data->click_through)
+        {
+            SetForegroundWindow(data->hwnd);
+            BringWindowToTop(data->hwnd);
+        }
+        win_queue_size(window);
+        return;
+    }
+    if (data->click_through)
+    {
+        ShowWindow(data->hwnd, data->maximize_when_shown ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE);
+        data->maximize_when_shown = false;
+        if (data->topmost)
+        {
+            SetWindowPos(data->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        win_queue_size(window);
+        return;
+    }
     ShowWindow(data->hwnd, data->maximize_when_shown ? SW_SHOWMAXIMIZED : SW_SHOW);
     data->maximize_when_shown = false;
     SetForegroundWindow(data->hwnd);

@@ -990,15 +990,20 @@ b8 os_set_video_driver (const char* driver)
     return window_call({ .op = WindowOp::SetVideoDriver, .text = driver }).result;
 }
 
-OS_Window* os_create_window (const char* title, u32 width, u32 height, b8 vulkan, u32 x11_visual, b8 hidden)
+OS_Window* os_create_window_ex (const char* title, u32 width, u32 height, b8 vulkan, const OS_WindowOptions& options, u32 x11_visual, b8 hidden)
 {
     if (os_state.headless || !os_state.initialized)
     {
         LOG_ERROR("Cannot create a window while headless");
         return nullptr;
     }
-    const OS_WindowDesc desc = { .title = title ? title : "puppetxr", .width = width, .height = height, .vulkan = vulkan, .x11_visual = x11_visual, .hidden = hidden };
+    const OS_WindowDesc desc = { .title = title ? title : "puppetxr", .width = width, .height = height, .vulkan = vulkan, .x11_visual = x11_visual, .hidden = hidden, .options = options };
     return window_call({ .op = WindowOp::Create, .desc = &desc }).window;
+}
+
+OS_Window* os_create_window (const char* title, u32 width, u32 height, b8 vulkan, u32 x11_visual, b8 hidden)
+{
+    return os_create_window_ex(title, width, height, vulkan, OS_WindowOptions{}, x11_visual, hidden);
 }
 
 void os_destroy_window (OS_Window* window)

@@ -39,6 +39,12 @@ struct OS_Socket
     u16 port;
 };
 
+struct OS_UdpSocket
+{
+    i32 fd;
+    u16 port;
+};
+
 struct OS_LockFile
 {
     i32  fd;
@@ -1320,6 +1326,90 @@ b8 os_socket_wait (const OS_Socket* socket, u32 timeout_ms, b8 for_writing)
 }
 
 void os_socket_close (OS_Socket* socket)
+{
+    if (socket)
+    {
+        close(socket->fd);
+        os_memory_release(socket);
+    }
+}
+
+static i32 socket_open_dgram ()
+{
+#if HAVE_MACOS
+    const i32 fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+    {
+        return fd;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    return fd;
+#else
+    return socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#endif
+}
+
+OS_UdpSocket* os_udp_bind (const char* address, u16 port)
+{
+    sockaddr_in addr = {};
+    if (!socket_address(address, port, addr))
+    {
+        LOG_ERROR("Invalid UDP address %s", address ? address : "(null)");
+        return nullptr;
+    }
+    const i32 fd = socket_open_dgram();
+    if (fd < 0)
+    {
+        return nullptr;
+    }
+    const i32 reuse = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    if (bind(fd, (sockaddr*)&addr, sizeof(addr)) != 0)
+    {
+        LOG_ERROR("Cannot bind UDP %s:%u: %s", address, (u32)port, errno_text(errno).text);
+        close(fd);
+        return nullptr;
+    }
+    OS_UdpSocket* udp    = (OS_UdpSocket*)os_memory_alloc(sizeof(OS_UdpSocket));
+    sockaddr_in   bound  = {};
+    socklen_t     length = sizeof(bound);
+    udp->fd              = fd;
+    udp->port            = getsockname(fd, (sockaddr*)&bound, &length) == 0 ? ntohs(bound.sin_port) : 0;
+    return udp;
+}
+
+u16 os_udp_port (const OS_UdpSocket* socket)
+{
+    return socket ? socket->port : 0;
+}
+
+b8 os_udp_send (const OS_UdpSocket* socket, const char* address, u16 port, const void* data, usize size)
+{
+    sockaddr_in addr = {};
+    if (!socket || !data || size == 0 || !socket_address(address, port, addr))
+    {
+        return false;
+    }
+    const ssize_t sent = sendto(socket->fd, data, size, 0, (const sockaddr*)&addr, sizeof(addr));
+    return sent == (ssize_t)size;
+}
+
+i32 os_udp_receive (const OS_UdpSocket* socket, void* data, usize capacity)
+{
+    if (!socket || !data || capacity == 0)
+    {
+        return -1;
+    }
+    const ssize_t received = recvfrom(socket->fd, data, capacity, 0, nullptr, nullptr);
+    if (received < 0)
+    {
+        return socket_would_block(errno) ? 0 : -1;
+    }
+    return (i32)received;
+}
+
+void os_udp_close (OS_UdpSocket* socket)
 {
     if (socket)
     {
